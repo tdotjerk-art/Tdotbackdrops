@@ -1,0 +1,130 @@
+[
+  {
+    "id": "BP01-S",
+    "name": "Rectangle backdrop — Small",
+    "category": "Backdrops",
+    "size": "24 × 48 in",
+    "sale": 14900,
+    "rental": 4500
+  },
+  {
+    "id": "BP01-M",
+    "name": "Rectangle backdrop — Medium",
+    "category": "Backdrops",
+    "size": "30 × 60 in",
+    "sale": 19900,
+    "rental": 6500
+  },
+  {
+    "id": "BP01-L",
+    "name": "Rectangle backdrop — Large",
+    "category": "Backdrops",
+    "size": "36 × 72 in",
+    "sale": 24900,
+    "rental": 8500
+  },
+  {
+    "id": "BP02-S",
+    "name": "Classic arch — Small",
+    "category": "Backdrops",
+    "size": "24 × 48 in",
+    "sale": 14900,
+    "rental": 4500
+  },
+  {
+    "id": "BP02-M",
+    "name": "Classic arch — Medium",
+    "category": "Backdrops",
+    "size": "30 × 60 in",
+    "sale": 19900,
+    "rental": 6500
+  },
+  {
+    "id": "BP02-L",
+    "name": "Classic arch — Large",
+    "category": "Backdrops",
+    "size": "36 × 72 in",
+    "sale": 24900,
+    "rental": 8500
+  },
+  {
+    "id": "CS-S",
+    "name": "Square cake stand — Small",
+    "category": "Cake stands",
+    "size": "12 × 12 × 24 in",
+    "sale": 8900,
+    "rental": 3000
+  },
+  {
+    "id": "CS-M",
+    "name": "Square cake stand — Medium",
+    "category": "Cake stands",
+    "size": "14 × 14 × 30 in",
+    "sale": 11900,
+    "rental": 4000
+  },
+  {
+    "id": "CS-L",
+    "name": "Square cake stand — Large",
+    "category": "Cake stands",
+    "size": "16 × 16 × 36 in",
+    "sale": 14900,
+    "rental": 5000
+  },
+  {
+    "id": "PB01",
+    "name": "Classic portable bar",
+    "category": "Portable bars",
+    "size": "48 × 20 × 42 in",
+    "sale": 34900,
+    "rental": 12500
+  },
+  {
+    "id": "CW01",
+    "name": "Champagne wall — 24 glasses",
+    "category": "Champagne walls",
+    "size": "36 × 72 in",
+    "sale": 34900,
+    "rental": 14900
+  },
+  {
+    "id": "CC01",
+    "name": "Classic candy cart",
+    "category": "Candy carts",
+    "size": "48 × 24 × 72 in",
+    "sale": 54900,
+    "rental": 17500
+  },
+  {
+    "id": "WS01",
+    "name": "Classic welcome stand",
+    "category": "Welcome stands",
+    "size": "60 in high",
+    "sale": 9900,
+    "rental": 3500
+  },
+  {
+    "id": "TB-S",
+    "name": "Travel bag — Small",
+    "category": "Travel bags",
+    "size": "24 in panel",
+    "sale": 4900,
+    "rental": 800
+  },
+  {
+    "id": "TB-M",
+    "name": "Travel bag — Medium",
+    "category": "Travel bags",
+    "size": "30 in panel",
+    "sale": 5900,
+    "rental": 1000
+  },
+  {
+    "id": "TB-L",
+    "name": "Travel bag — Large",
+    "category": "Travel bags",
+    "size": "36 in panel",
+    "sale": 7900,
+    "rental": 1200
+  }
+]
