@@ -1,0 +1,96 @@
+"""Test storefront: no payments, bookings or personal information."""
+import json, os, sqlite3, secrets, time
+from pathlib import Path
+from datetime import date
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+from contextlib import contextmanager
+from collections import defaultdict
+from threading import Lock
+BASE=Path(__file__).resolve().parent
+PRODUCTS=json.loads((BASE/'catalogue.json').read_text())
+BY_ID={p['id']:p for p in PRODUCTS}
+DB_URL=os.environ.get('DATABASE_URL','')
+LOCAL=os.environ.get('LOCAL_TEST')=='1'
+SQLITE_PATH=os.environ.get('SQLITE_PATH',str(BASE/'test.sqlite3'))
+if not DB_URL and not LOCAL: raise RuntimeError('DATABASE_URL required (LOCAL_TEST=1 for local development only)')
+@contextmanager
+def db():
+    if DB_URL:
+        import psycopg
+        conn=psycopg.connect(DB_URL,connect_timeout=5)
+    else: conn=sqlite3.connect(SQLITE_PATH,timeout=5)
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback(); raise
+    finally: conn.close()
+def execute(conn,sql,args=()):
+    return conn.execute(sql.replace('?', '%s') if DB_URL else sql,args)
+def init():
+    with db() as c: execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
+def quote(data):
+    if not isinstance(data,dict) or set(data)-{'mode','items','event_date'}: raise ValueError('Invalid request')
+    mode=data.get('mode'); items=data.get('items'); day=data.get('event_date')
+    if mode not in ('sale','rental') or not isinstance(items,list) or not 1<=len(items)<=20: raise ValueError('Invalid mode or cart')
+    if mode=='rental':
+        if not isinstance(day,str) or len(day)!=10 or date.fromisoformat(day)<date.today(): raise ValueError('Choose a future event date')
+    else: day=None
+    clean=[]; total=0; seen=set()
+    for item in items:
+        if not isinstance(item,dict) or set(item)!={'id','qty'}: raise ValueError('Invalid item')
+        pid=item['id']; q=item['qty']
+        if not isinstance(pid,str) or pid not in BY_ID or pid in seen or type(q) is not int or not 1<=q<=20: raise ValueError('Invalid product or quantity')
+        seen.add(pid); p=BY_ID[pid]; unit=p[mode]; total+=unit*q
+        clean.append({'id':pid,'qty':q,'unit':unit,'name':p['name']})
+    return {'mode':mode,'items':clean,'subtotal':total,'event_date':day,'currency':'CAD','test_only':True,'payments_enabled':False}
+RATE=defaultdict(list); MUTEX=Lock()
+class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        self.request.settimeout(15)
+        super().setup()
+    def log_message(self,*args): pass
+    def send(self,status,body,mime='application/json; charset=utf-8'):
+        if not isinstance(body,bytes): body=json.dumps(body).encode()
+        self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(body)))
+        self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','no-referrer')
+        self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+        self.end_headers(); self.wfile.write(body)
+    def do_GET(self):
+        path=urlsplit(self.path).path
+        if path=='/api/catalogue': return self.send(200,{'products':PRODUCTS,'currency':'CAD','test_only':True,'payments_enabled':False})
+        if path=='/health':
+            try:
+                with db() as c: execute(c,'SELECT 1').fetchone()
+                return self.send(200,{'ok':True,'database':True,'payments_enabled':False})
+            except Exception: return self.send(503,{'ok':False})
+        files={'/':('index.html','text/html'),'/app.js':('app.js','application/javascript'),'/style.css':('style.css','text/css')}
+        if path in files:
+            name,mime=files[path]; return self.send(200,(BASE/'public'/name).read_bytes(),mime+'; charset=utf-8')
+        return self.send(404,{'error':'Not found'})
+    def do_POST(self):
+        if urlsplit(self.path).path!='/api/test-quotes': return self.send(404,{'error':'Not found; payments disabled'})
+        if self.headers.get('Content-Type','').split(';')[0]!='application/json': return self.send(415,{'error':'JSON required'})
+        origin=self.headers.get('Origin')
+        if origin and urlsplit(origin).netloc!=self.headers.get('Host'): return self.send(403,{'error':'Origin rejected'})
+        with MUTEX:
+            now=time.monotonic()
+            for key in list(RATE):
+                RATE[key]=[t for t in RATE[key] if now-t<60]
+                if not RATE[key]: del RATE[key]
+            key=self.client_address[0]
+            if len(RATE[key])>=15: return self.send(429,{'error':'Try again later'})
+            RATE[key].append(now)
+        try:
+            length=int(self.headers.get('Content-Length','0'))
+            if not 0<length<=8192: return self.send(413,{'error':'Request too large'})
+            result=quote(json.loads(self.rfile.read(length)))
+        except (ValueError,TypeError,OverflowError): return self.send(400,{'error':'Invalid cart or date'})
+        try:
+            ref=secrets.token_urlsafe(18)
+            with db() as c: execute(c,'INSERT INTO test_quotes VALUES (?,?,?,?,?,?)',(ref,str(time.time()),result['mode'],json.dumps(result['items']),result['subtotal'],result['event_date']))
+        except Exception: return self.send(503,{'error':'Database unavailable; quote not saved'})
+        return self.send(201,{**result,'reference':ref,'status':'test_quote_not_a_booking'})
+if __name__=='__main__':
+    init(); ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler).serve_forever()
