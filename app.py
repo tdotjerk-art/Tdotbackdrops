@@ -65,6 +65,11 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as c: execute(c,'SELECT 1').fetchone()
                 return self.send(200,{'ok':True,'database':True,'payments_enabled':False})
             except Exception: return self.send(503,{'ok':False})
+        gallery = ["F334A20F-2295-4FF4-A187-2B0DEFEC93FD.png","33CD7158-0B0F-4C1C-B7DE-E708CF328CC2.png","C2E18B5B-4065-484F-A1C8-44947DD00364.png","C94CD805-E765-46D7-9CFF-A86E89584CC1.png","528D8990-FAEF-483C-ACE4-82E18A08D4B8.png","85DC525A-45C7-45DE-A253-A066D2C526DF.png","109D5548-9C16-4623-9228-8D6282545E4E.png","AF9167B6-4BC3-43E6-B4BE-8A2CCFA11F11.png","A0C41DDD-DD62-40BE-8C36-B8FB0F304638.png"]
+        if path.startswith('/gallery/'):
+            filename=path.removeprefix('/gallery/')
+            if filename not in gallery: return self.send(404,{'error':'Not found'})
+            return self.send(200,(BASE/filename).read_bytes(),'image/png')
         files={'/':('index.html','text/html'),'/app.js':('app.js','application/javascript'),'/style.css':('style.css','text/css')}
         if path in files:
             name,mime=files[path]; return self.send(200,(BASE/'public'/name).read_bytes(),mime+'; charset=utf-8')
