@@ -1,6 +1,6 @@
 import unittest, sqlite3
 from unittest.mock import patch
-from app import quote, init_inventory, available_inventory, allocate_rental, owner_authorized, update_inventory
+from app import quote, init_inventory, available_inventory, allocate_rental, owner_authorized, update_inventory, current_products, update_prices
 class QuoteTests(unittest.TestCase):
     def test_server_price(self):
         r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':2}]});self.assertEqual(r['subtotal'],49800);self.assertFalse(r['payments_enabled'])
@@ -79,6 +79,28 @@ class OwnerAuthTests(unittest.TestCase):
             self.assertTrue(owner_authorized('Bearer '+token))
             self.assertFalse(owner_authorized('Bearer wrong'))
             self.assertFalse(owner_authorized(None))
+class PriceTests(unittest.TestCase):
+    def setUp(self):
+        self.conn=sqlite3.connect(':memory:')
+        self.addCleanup(self.conn.close)
+        guard=patch('app.DB_URL','')
+        guard.start()
+        self.addCleanup(guard.stop)
+        self.conn.execute('CREATE TABLE product_prices (product_id TEXT PRIMARY KEY, sale INTEGER NOT NULL, rental INTEGER NOT NULL)')
+    def test_default_prices_preserved(self):
+        p=next(p for p in current_products(self.conn) if p['id']=='BP02-L')
+        self.assertEqual((p['sale'],p['rental']),(24900,8500))
+    def test_price_override(self):
+        update_prices(self.conn,'BP02-L',27500,9500)
+        products=current_products(self.conn)
+        r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':2}]},products)
+        self.assertEqual(r['subtotal'],55000)
+        r=quote({'mode':'rental','event_date':'2099-01-01','items':[{'id':'BP02-L','qty':1,'colour':'006'}]},products)
+        self.assertEqual(r['subtotal'],15500)
+    def test_invalid_prices(self):
+        for sale,rent in [(0,100),(-1,100),(True,100),(100,0),(100,1.5)]:
+            with self.assertRaises(ValueError):update_prices(self.conn,'BP02-L',sale,rent)
+        with self.assertRaises(ValueError):update_prices(self.conn,'invalid',100,100)
 if __name__=='__main__':unittest.main()
 
 
