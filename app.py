@@ -37,7 +37,15 @@ def init():
     with db() as c:
         execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
         init_inventory(c)
-def quote(data):
+        execute(c,'CREATE TABLE IF NOT EXISTS product_prices (product_id TEXT PRIMARY KEY, sale INTEGER NOT NULL CHECK(sale > 0), rental INTEGER NOT NULL CHECK(rental > 0))')
+def current_products(c):
+    prices={pid:(sale,rental) for pid,sale,rental in execute(c,'SELECT product_id,sale,rental FROM product_prices').fetchall()}
+    return [{**p,'sale':prices.get(p['id'],(p['sale'],p['rental']))[0],'rental':prices.get(p['id'],(p['sale'],p['rental']))[1]} for p in PRODUCTS]
+def update_prices(c,pid,sale,rental):
+    if not isinstance(pid,str) or pid not in BY_ID or any(type(v) is not int or not 1<=v<=100000000 for v in (sale,rental)): raise ValueError('Invalid price')
+    execute(c,'INSERT INTO product_prices(product_id,sale,rental) VALUES (?,?,?) ON CONFLICT(product_id) DO UPDATE SET sale=excluded.sale,rental=excluded.rental',(pid,sale,rental))
+def quote(data,price_products=None):
+    price_map=BY_ID if price_products is None else {p['id']:p for p in price_products}
     if not isinstance(data,dict) or set(data)-{'mode','items','event_date'}: raise ValueError('Invalid request')
     mode=data.get('mode'); items=data.get('items'); day=data.get('event_date')
     if mode not in ('sale','rental') or not isinstance(items,list) or not 1<=len(items)<=20: raise ValueError('Invalid mode or cart')
@@ -49,7 +57,7 @@ def quote(data):
         if not isinstance(item,dict) or set(item) not in ({'id','qty'},{'id','qty','colour'}): raise ValueError('Invalid item')
         pid=item['id']; q=item['qty']
         if not isinstance(pid,str) or pid not in BY_ID or pid in seen or type(q) is not int or not 1<=q<=20: raise ValueError('Invalid product or quantity')
-        seen.add(pid); p=BY_ID[pid]; code=item.get('colour','001')
+        seen.add(pid); p=price_map[pid]; code=item.get('colour','001')
         if not isinstance(code,str) or code not in COLOUR_BY_CODE or (mode=='rental' and code not in ('001','002','003','004','005','006')): raise ValueError('Invalid colour')
         unit=p[mode]+(6000 if mode=='rental' and code not in ('001','002') else 0); total+=unit*q
         clean.append({'id':pid,'qty':q,'unit':unit,'name':p['name'],'colour':code,'colour_name':COLOUR_BY_CODE[code][1],'colour_hex':COLOUR_BY_CODE[code][2]})
@@ -118,12 +126,17 @@ class Handler(BaseHTTPRequestHandler):
             if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access unavailable or denied'})
             try:
                 with db() as c:
+                    priced=current_products(c)
                     stock=dict(execute(c,'SELECT product_id,quantity FROM rental_inventory').fetchall())
                     bookings=execute(c,'SELECT reference,product_id,event_date,quantity FROM rental_allocations WHERE event_date>=? ORDER BY event_date LIMIT 200',(date.today().isoformat(),)).fetchall()
                     estimates=execute(c,'SELECT id,mode,total,event_date FROM test_quotes ORDER BY created_at DESC LIMIT 50').fetchall()
-                return self.send(200,{'inventory':[{'id':p['id'],'name':p['name'],'quantity':stock.get(p['id'])} for p in PRODUCTS],'allocations':bookings,'estimates':estimates})
+                return self.send(200,{'inventory':[{'id':p['id'],'name':p['name'],'quantity':stock.get(p['id']),'sale':p['sale'],'rental':p['rental']} for p in priced],'allocations':bookings,'estimates':estimates})
             except Exception: return self.send(503,{'error':'Owner data unavailable'})
-        if path=='/api/catalogue': return self.send(200,{'products':PRODUCTS,'colours':COLOURS,'currency':'CAD','test_only':True,'payments_enabled':False})
+        if path=='/api/catalogue':
+            try:
+                with db() as c: priced=current_products(c)
+                return self.send(200,{'products':priced,'colours':COLOURS,'currency':'CAD','test_only':True,'payments_enabled':False})
+            except Exception: return self.send(503,{'error':'Catalogue unavailable'})
         if path=='/api/availability':
             try:
                 day=parse_qs(urlsplit(self.path).query).get('date',[''])[0]
@@ -155,7 +168,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(404,{'error':'Not found'})
     def do_POST(self):
         path=urlsplit(self.path).path
-        if path=='/api/owner/inventory':
+        if path in ('/api/owner/inventory','/api/owner/prices'):
             if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access unavailable or denied'})
             if self.headers.get('Content-Type','').split(';')[0]!='application/json': return self.send(415,{'error':'JSON required'})
             origin=self.headers.get('Origin')
@@ -164,11 +177,17 @@ class Handler(BaseHTTPRequestHandler):
                 length=int(self.headers.get('Content-Length','0'))
                 if not 0<length<=2048: raise ValueError('Invalid size')
                 data=json.loads(self.rfile.read(length))
-                if not isinstance(data,dict) or set(data)!={'id','quantity'}: raise ValueError('Invalid request')
-                with db() as c: update_inventory(c,data['id'],data['quantity'])
+                if not isinstance(data,dict): raise ValueError('Invalid request')
+                with db() as c:
+                    if path=='/api/owner/prices':
+                        if set(data)!={'id','sale','rental'}: raise ValueError('Invalid price request')
+                        update_prices(c,data['id'],data['sale'],data['rental'])
+                    else:
+                        if set(data)!={'id','quantity'}: raise ValueError('Invalid inventory request')
+                        update_inventory(c,data['id'],data['quantity'])
                 return self.send(200,{'ok':True})
-            except (ValueError,TypeError): return self.send(400,{'error':'Invalid quantity or below existing allocations'})
-            except Exception: return self.send(503,{'error':'Inventory update failed'})
+            except (ValueError,TypeError): return self.send(400,{'error':'Invalid price or quantity, or stock below existing allocations'})
+            except Exception: return self.send(503,{'error':'Owner update failed'})
         if path!='/api/test-quotes': return self.send(404,{'error':'Not found; payments disabled'})
         if self.headers.get('Content-Type','').split(';')[0]!='application/json': return self.send(415,{'error':'JSON required'})
         origin=self.headers.get('Origin')
@@ -184,8 +203,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length=int(self.headers.get('Content-Length','0'))
             if not 0<length<=8192: return self.send(413,{'error':'Request too large'})
-            result=quote(json.loads(self.rfile.read(length)))
+            data=json.loads(self.rfile.read(length))
+            with db() as c: result=quote(data,current_products(c))
         except (ValueError,TypeError,OverflowError): return self.send(400,{'error':'Invalid cart or date'})
+        except Exception: return self.send(503,{'error':'Pricing unavailable'})
         try:
             ref=secrets.token_urlsafe(18)
             with db() as c: execute(c,'INSERT INTO test_quotes VALUES (?,?,?,?,?,?)',(ref,str(time.time()),result['mode'],json.dumps(result['items']),result['subtotal'],result['event_date']))
