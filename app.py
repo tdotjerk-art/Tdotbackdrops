@@ -232,6 +232,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path=urlsplit(self.path).path
         if path in ('/api/customer/register','/api/customer/login','/api/customer/logout','/api/customer/recover','/api/customer/verify','/api/customer/reset'):return self.customer_post(path)
+        if path=='/api/owner/email-test':
+            if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access denied'})
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if not accounts.email_configured():return self.send(503,{'error':'Email not configured'})
+            with MUTEX:
+                now=time.monotonic()
+                if AUTH_RATE.get('owner-email-test') and now-AUTH_RATE['owner-email-test'][-1]<60:return self.send(429,{'error':'Wait one minute before another test'})
+                AUTH_RATE['owner-email-test']=[now]
+            try:
+                accounts.send_test_email()
+                return self.send(200,{'ok':True,'message':'Brevo accepted the test email. Check your sender inbox and spam folder.'})
+            except Exception:return self.send(503,{'error':'Brevo did not accept the test email. Check sender and API key configuration.'})
         if path in ('/api/owner/inventory','/api/owner/prices'):
             if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access unavailable or denied'})
             if self.headers.get('Content-Type','').split(';')[0]!='application/json': return self.send(415,{'error':'JSON required'})
