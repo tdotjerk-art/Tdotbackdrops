@@ -5,7 +5,7 @@ function render(){el('products').replaceChildren();for(const p of products.filte
 function colourPicker(id,mode){const wrap=node('div','','colour-picker');const selected=chosenColours.get(id)||'001';const choices=mode==='rental'?colours.slice(0,6):colours;const current=choices.find(c=>c[0]===selected)||choices[0];if(!current)return wrap;chosenColours.set(id,current[0]);wrap.append(node('p','Colour: '+current.join(' · ')));const grid=node('div','','colour-grid');for(const [code,name,hex] of choices){const b=node('button',code+' · '+name+' · '+hex+(mode==='rental'&&Number(code)>2?' (+$60/unit)':''),'colour-choice');b.type='button';b.setAttribute('aria-pressed',String(code===current[0]));const sw=node('span','','swatch swatch-'+code);b.prepend(sw);b.onclick=()=>{chosenColours.set(id,code);renderCart()};grid.append(b)}wrap.append(grid);return wrap;}
 function renderCart(){const mode=el('mode').value;el('dateWrap').hidden=mode!=='rental';el('items').replaceChildren();let total=0,count=0;for(const [id,q] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const picker=colourPicker(id,mode);const code=chosenColours.get(id)||'001';const unit=p[mode]+(mode==='rental'&&Number(code)>2?6000:0);total+=unit*q;count+=q;const l=node('div','','line'),qty=node('input');qty.type='number';qty.min=1;qty.max=20;qty.value=q;qty.setAttribute('aria-label','Quantity for '+p.name);qty.onchange=()=>{cart.set(id,Math.max(1,Math.min(20,Math.trunc(Number(qty.value)||1))));renderCart()};const rm=node('button','Remove');rm.onclick=()=>{cart.delete(id);renderCart()};l.append(node('span',p.name+' — '+money(unit)),qty,rm,picker);el('items').append(l)}el('count').textContent=count;el('total').textContent='Estimated subtotal: '+money(total);el('submit').disabled=!cart.size;}
 el('category').onchange=render;el('mode').onchange=renderCart;el('submit').onclick=async()=>{el('submit').disabled=true;el('status').textContent='Calculating estimate…';try{const r=await fetch('/api/test-quotes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:el('mode').value,event_date:el('date').value||null,items:Array.from(cart,([id,qty])=>({id,qty,colour:chosenColours.get(id)||'001'}))})});const d=await r.json();if(!r.ok)throw Error(d.error);el('status').textContent='Estimate reference: '+d.reference+' · '+money(d.subtotal)+'. No payment or booking made.'}catch(e){el('status').textContent=e.message}finally{el('submit').disabled=!cart.size}};
-fetch('/api/catalogue').then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{products=d.products;colours=d.colours||[];for(const cat of new Set(products.map(p=>p.category))){const o=node('option',cat);o.value=cat;el('category').append(o)}render();renderCart()}).catch(()=>{el('products').textContent='Catalogue unavailable. Refresh to retry.'});
+fetch('/api/catalogue').then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{products=d.products;colours=d.colours||[];for(const cat of new Set(products.map(p=>p.category))){const o=node('option',cat);o.value=cat;el('category').append(o)}render();renderCart();renderPackages()}).catch(()=>{el('products').textContent='Catalogue unavailable. Refresh to retry.'});
 
 /* Gallery detail sheet: concept-to-product associations remain unverified. */
 const detail=document.createElement('dialog');
@@ -72,3 +72,32 @@ document.getElementById('products').addEventListener('click',e=>{
  const card=e.target.closest('.product');if(!card||e.target.closest('button,a,input,select'))return;
  const p=products.find(p=>p.name===card.querySelector('h3')?.textContent);if(p)showDetails(p.name,'','',[p],false);
 });
+
+/* Package estimates use existing catalogue IDs and the server-authoritative unit prices. */
+const packages=[
+ {name:'Wedding package',ids:['BP02-S','BP02-M','BP02-L','CW01','CS-S','CS-M','CS-L','WS01']},
+ {name:'Birthday package',ids:['BP02-S','BP02-M','BP02-L','CS-S','CS-M','CS-L','CC01']},
+ {name:'Baby shower package',ids:['BP02-S','BP02-M','BP02-L','CS-S','CS-M','CS-L','WS01']},
+ {name:'Corporate package',ids:['BP01-L','PB01','WS01']}
+];
+function renderPackages(){
+ const root=el('event-packages');if(!root)return;root.replaceChildren();
+ for(const pack of packages){
+ const units=pack.ids.map(id=>products.find(p=>p.id===id));if(units.some(p=>!p))continue;
+ const card=node('article','','product');card.append(node('h3',pack.name),node('p',units.map(p=>p.name).join(' · ')),node('p',money(units.reduce((a,p)=>a+p.sale,0))+' purchase · '+money(units.reduce((a,p)=>a+p.rental,0))+'/day, standard colours'));
+ const b=node('button','Add package to estimate');b.type='button';b.onclick=()=>{for(const p of units)cart.set(p.id,Math.min(20,(cart.get(p.id)||0)+1));renderCart();el('cart').scrollIntoView({block:'start'})};card.append(b);root.append(card)
+ }
+}
+function initEventPlanner(){
+ const section=el('event-planner');if(!section)return;
+ const dateInput=el('planner-date'),postal=el('planner-postal'),result=el('planner-result');
+ el('planner-apply').onclick=()=>{
+ const value=postal.value.trim().toUpperCase().replace(/\s+/g,'');
+ if(!dateInput.value||dateInput.value<new Date().toLocaleDateString('en-CA')){result.textContent='Choose a valid upcoming event date.';return;}
+ if(value&&!/^[ABCEGHJ-NPRSTVXY][0-9][ABCEGHJ-NPRSTV-Z][0-9][ABCEGHJ-NPRSTV-Z][0-9]$/.test(value)){result.textContent='Enter a valid Canadian postal code or leave it blank for pickup.';return;}
+ el('mode').value='rental';el('date').value=dateInput.value;renderCart();
+ result.textContent='Event date added to your estimate. '+(value?'Delivery to '+value.slice(0,3)+' '+value.slice(3)+' requires a separate quote. ':'Pickup requested. ')+'Availability is not confirmed; no reservation has been made.';
+ };
+ const file=el('design-inspiration');file.onchange=()=>{const f=file.files[0];const out=el('inspiration-status');if(!f){out.textContent='';return}if(!['image/jpeg','image/png','image/webp'].includes(f.type)||f.size>10*1024*1024){file.value='';out.textContent='Choose a JPG, PNG or WebP image under 10 MB.';return}out.textContent='Selected locally: '+f.name+'. This image has not been uploaded or sent.'};
+}
+initEventPlanner();
