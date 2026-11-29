@@ -1,5 +1,8 @@
 """Test storefront: no payments, bookings or personal information."""
 import json, os, sqlite3, secrets, time
+from io import BytesIO
+from functools import lru_cache
+from PIL import Image, ImageOps
 from pathlib import Path
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -46,6 +49,15 @@ def quote(data):
         clean.append({'id':pid,'qty':q,'unit':unit,'name':p['name']})
     return {'mode':mode,'items':clean,'subtotal':total,'event_date':day,'currency':'CAD','test_only':True,'payments_enabled':False}
 RATE=defaultdict(list); MUTEX=Lock()
+@lru_cache(maxsize=16)
+def gallery_preview(filename):
+    with Image.open(BASE/filename) as image:
+        image = ImageOps.exif_transpose(image)
+        image.thumbnail((960, 960), Image.Resampling.LANCZOS)
+        output = BytesIO()
+        image.convert('RGB').save(output, 'WEBP', quality=82, method=3)
+        return output.getvalue()
+
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         self.request.settimeout(15)
@@ -69,7 +81,13 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith('/gallery/'):
             filename=path.removeprefix('/gallery/')
             if filename not in gallery: return self.send(404,{'error':'Not found'})
-            return self.send(200,(BASE/filename).read_bytes(),'image/png',cache='public, max-age=86400')
+            try:
+                if urlsplit(self.path).query == 'preview=1':
+                    return self.send(200,gallery_preview(filename),'image/webp',cache='public, max-age=86400')
+                return self.send(200,(BASE/filename).read_bytes(),'image/png',cache='public, max-age=86400')
+            except (OSError, ValueError) as exc:
+                print(f'Gallery image error: {filename}: {type(exc).__name__}', flush=True)
+                return self.send(404,{'error':'Image unavailable'})
         files={'/':('index.html','text/html'),'/app.js':('app.js','application/javascript'),'/style.css':('style.css','text/css')}
         if path in files:
             name,mime=files[path]; return self.send(200,(BASE/'public'/name).read_bytes(),mime+'; charset=utf-8')
