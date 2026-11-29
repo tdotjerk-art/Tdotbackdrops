@@ -17,6 +17,20 @@ const picture=node('img'); picture.alt='';
 const info=node('div'); const full=node('a','View full-size picture'); full.target='_blank'; full.rel='noopener';
 detail.append(close,heading,picture,full,info); document.body.append(detail);
 detail.addEventListener('click',e=>{if(e.target===detail)detail.close()});
+
+function detailColours(){
+ const wrap=node('section','','detail-colours');wrap.append(node('h3','Choose your colour'));
+ const mode=node('select');mode.setAttribute('aria-label','Colour chart for purchase or rental');
+ for(const [v,t] of [['rental','Rental colours'],['sale','Purchase colours']]){const o=node('option',t);o.value=v;mode.append(o)}
+ mode.value=el('mode').value;
+ const grid=node('div','','colour-grid'),status=node('p');status.setAttribute('role','status');
+ let selected='001';
+ function draw(){grid.replaceChildren();const choices=mode.value==='rental'?colours.slice(0,6):colours;if(!choices.some(c=>c[0]===selected))selected='001';
+ for(const [code,name,hex] of choices){const b=node('button',code+' · '+name+' · '+hex+(mode.value==='rental'?(Number(code)>2?' (+$60/unit)':' (Included)'):''),'colour-choice');b.type='button';b.setAttribute('aria-pressed',String(code===selected));b.prepend(node('span','','swatch swatch-'+code));b.onclick=()=>{selected=code;draw()};grid.append(b)}
+ const c=choices.find(c=>c[0]===selected);status.textContent=c?'Selected: '+c.join(' · ')+' — choose this same code in your quote cart.':'Colour chart is loading. Reopen the details if necessary.';}
+ mode.onchange=draw;wrap.append(mode,status,grid,node('p','Digital colour references; actual paint finish may vary.'));draw();return wrap;
+}
+
 function showDetails(title,img,link,items,concept){
  heading.textContent=title; picture.hidden=!img; if(img)picture.src=img;
  full.hidden=!link; if(link)full.href=link;
@@ -28,6 +42,7 @@ function showDetails(title,img,link,items,concept){
   unit.append(node('h3',p.name),node('p','Size: '+p.size),node('p','Purchase: '+money(p.sale)),node('p','Rental: '+money(p.rental)+' / day'));
   info.append(unit);
  }
+ if(items.length)info.append(detailColours());
  if(!detail.open)detail.showModal();
 }
 
