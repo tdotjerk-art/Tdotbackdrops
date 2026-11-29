@@ -43,7 +43,7 @@ function showDetails(title,img,link,items,concept){
  if(items.length)info.append(sizePicker(items));
  for(const p of items){
   const unit=node('article','','detail-unit');
-  unit.append(node('h3',p.name),node('p','Purchase: '+money(p.sale)),node('p','Rental: '+money(p.rental)+' / day'));
+  unit.append(node('h3',p.name),node('p','Purchase: '+(p.sale===null?'Request quote':money(p.sale))),node('p','Rental: '+(p.rental===null?'Request quote':money(p.rental)+' / day')));
   info.append(unit);
  }
  if(items.length)info.append(detailColours());
@@ -62,6 +62,14 @@ const gallerySets={
  'A0C41DDD':{name:'Custom Event Equipment Design Specifications',rows:[],note:'Reference drawing only; not a rental or sale unit. Concept arch arrangement: 120 × 96 in overall; panel widths 36, 48, 36 in. Round pedestals: 16 × 30, 20 × 36 and 18 × 24 in (diameter × height). Custom bar: 72 × 24 × 42 in. Custom manufacturing: request a quote.'}
 };
 
+const galleryPriceIds={
+ 'F334A20F':[['BP02-S','BP02-M','BP02-L'],null,['PB01'],['CW01'],['CC01'],['WS01']],
+ '33CD7158':[['BP02-S'],['BP02-M'],['BP02-L']],
+ '85DC525A':[['PB01']], '528D8990':[['CW01']], 'C94CD805':[['CC01']], '109D5548':[['WS01']],
+ 'AF9167B6':[['TB-S'],['TB-M'],['TB-L']]
+};
+function galleryRows(key,set){return set.rows.map(([name,size],i)=>{const ids=galleryPriceIds[key]?.[i];const matches=ids?.map(id=>products.find(p=>p.id===id));return {name,size,sale:matches?.every(Boolean)?matches.reduce((a,p)=>a+p.sale,0):null,rental:matches?.every(Boolean)?matches.reduce((a,p)=>a+p.rental,0):null}})}
+function galleryNote(set){return set.note.replace(/Equipment package total: \$2,300 purchase \/ \$799 daily rental\. /,'').replace(/Three-piece total: \$597 purchase \/ \$195 daily rental\. /,'').replace(/Proposed round-pedestal prices based on existing square-stand rates: \$357 purchase \/ \$120 daily rental for all three\. /,'Round pedestal pricing requires a custom quote. ').replace(/Three-bag total: \$187 purchase \/ \$30 daily rental\. /,'')}
 document.querySelectorAll('.gallery figure').forEach((figure,i)=>{
  const link=figure.querySelector('a'), img=link.querySelector('img');
  const key=link.getAttribute('href').split('/').pop().split('-')[0];
@@ -69,7 +77,7 @@ document.querySelectorAll('.gallery figure').forEach((figure,i)=>{
  const title=set.name;
  const caption=node('figcaption',title+' · View details');figure.append(caption);
  link.setAttribute('aria-label','View details for '+title);
- link.addEventListener('click',e=>{e.preventDefault();showDetails(title,img.src,link.href,set.rows.map(([name,size,sale,rental])=>({name,size,sale:sale*100,rental:rental*100})),false); if(!set.rows.length)info.replaceChildren(); if(!set.rows.length){const specs=node('details','','size-disclosure');specs.append(node('summary','View design sizes / specifications'),node('p',set.note));info.append(specs)}else{const notes=info.querySelector('.size-disclosure');if(notes)notes.append(node('p',set.note))} info.append(node('p','CAD before tax. Availability and orders require separate confirmation.'))});
+ link.addEventListener('click',e=>{e.preventDefault();showDetails(title,img.src,link.href,galleryRows(key,set),false); if(!set.rows.length)info.replaceChildren(); if(!set.rows.length){const specs=node('details','','size-disclosure');specs.append(node('summary','View design sizes / specifications'),node('p',galleryNote(set)));info.append(specs)}else{const notes=info.querySelector('.size-disclosure');if(notes)notes.append(node('p',galleryNote(set)))} info.append(node('p','CAD before tax. Availability and orders require separate confirmation.'))});
  caption.addEventListener('click',()=>link.click());
 });
 document.getElementById('products').addEventListener('click',e=>{
