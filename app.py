@@ -51,10 +51,10 @@ class Handler(BaseHTTPRequestHandler):
         self.request.settimeout(15)
         super().setup()
     def log_message(self,*args): pass
-    def send(self,status,body,mime='application/json; charset=utf-8'):
+    def send(self,status,body,mime='application/json; charset=utf-8',cache='no-store'):
         if not isinstance(body,bytes): body=json.dumps(body).encode()
         self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(body)))
-        self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','no-referrer')
+        self.send_header('Cache-Control',cache); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','no-referrer')
         self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         self.end_headers(); self.wfile.write(body)
     def do_GET(self):
@@ -69,7 +69,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith('/gallery/'):
             filename=path.removeprefix('/gallery/')
             if filename not in gallery: return self.send(404,{'error':'Not found'})
-            return self.send(200,(BASE/filename).read_bytes(),'image/png')
+            return self.send(200,(BASE/filename).read_bytes(),'image/png',cache='public, max-age=86400')
         files={'/':('index.html','text/html'),'/app.js':('app.js','application/javascript'),'/style.css':('style.css','text/css')}
         if path in files:
             name,mime=files[path]; return self.send(200,(BASE/'public'/name).read_bytes(),mime+'; charset=utf-8')
