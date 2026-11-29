@@ -91,12 +91,14 @@ function renderPackages(){
 function initEventPlanner(){
  const section=el('event-planner');if(!section)return;
  const dateInput=el('planner-date'),postal=el('planner-postal'),result=el('planner-result');
- el('planner-apply').onclick=()=>{
+ el('planner-apply').onclick=async()=>{
  const value=postal.value.trim().toUpperCase().replace(/\s+/g,'');
- if(!dateInput.value||dateInput.value<new Date().toLocaleDateString('en-CA')){result.textContent='Choose a valid upcoming event date.';return;}
+ const today=new Date();const localDay=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
+ if(!dateInput.value||dateInput.value<localDay){result.textContent='Choose a valid upcoming event date.';return;}
  if(value&&!/^[ABCEGHJ-NPRSTVXY][0-9][ABCEGHJ-NPRSTV-Z][0-9][ABCEGHJ-NPRSTV-Z][0-9]$/.test(value)){result.textContent='Enter a valid Canadian postal code or leave it blank for pickup.';return;}
  el('mode').value='rental';el('date').value=dateInput.value;renderCart();
- result.textContent='Event date added to your estimate. '+(value?'Delivery to '+value.slice(0,3)+' '+value.slice(3)+' requires a separate quote. ':'Pickup requested. ')+'Availability is not confirmed; no reservation has been made.';
+ result.textContent='Event date added to your estimate. '+(value?'Delivery to '+value.slice(0,3)+' '+value.slice(3)+' requires a separate quote. ':'Pickup requested. ')+'Checking inventory…';
+ const day=dateInput.value;try{const r=await fetch('/api/availability?date='+encodeURIComponent(day));if(!r.ok)throw Error();const d=await r.json();if(dateInput.value!==day)return;const summary=Array.from(cart,([id,q])=>{const p=products.find(x=>x.id===id);return (p?.name||id)+': '+(Object.hasOwn(d.stock,id)?(d.stock[id]>=q?'quantity available in inventory':'insufficient stock'):'stock not configured')});result.textContent=(summary.length?summary.join(' · '):'Add items to your estimate to check individual stock.')+' — No reservation made. Colour, delivery and availability require final confirmation.';}catch{result.textContent='Inventory check unavailable. No reservation made.';}
  };
  const file=el('design-inspiration');file.onchange=()=>{const f=file.files[0];const out=el('inspiration-status');if(!f){out.textContent='';return}if(!['image/jpeg','image/png','image/webp'].includes(f.type)||f.size>10*1024*1024){file.value='';out.textContent='Choose a JPG, PNG or WebP image under 10 MB.';return}out.textContent='Selected locally: '+f.name+'. This image has not been uploaded or sent.'};
 }
