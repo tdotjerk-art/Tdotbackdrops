@@ -6,7 +6,7 @@ from PIL import Image, ImageOps
 from pathlib import Path
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from contextlib import contextmanager
 from collections import defaultdict
 from threading import Lock
@@ -34,7 +34,9 @@ def db():
 def execute(conn,sql,args=()):
     return conn.execute(sql.replace('?', '%s') if DB_URL else sql,args)
 def init():
-    with db() as c: execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
+    with db() as c:
+        execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
+        init_inventory(c)
 def quote(data):
     if not isinstance(data,dict) or set(data)-{'mode','items','event_date'}: raise ValueError('Invalid request')
     mode=data.get('mode'); items=data.get('items'); day=data.get('event_date')
@@ -52,6 +54,43 @@ def quote(data):
         unit=p[mode]+(6000 if mode=='rental' and code not in ('001','002') else 0); total+=unit*q
         clean.append({'id':pid,'qty':q,'unit':unit,'name':p['name'],'colour':code,'colour_name':COLOUR_BY_CODE[code][1],'colour_hex':COLOUR_BY_CODE[code][2]})
     return {'mode':mode,'items':clean,'subtotal':total,'event_date':day,'currency':'CAD','test_only':True,'payments_enabled':False}
+
+def init_inventory(c):
+    execute(c,'CREATE TABLE IF NOT EXISTS rental_inventory (product_id TEXT PRIMARY KEY, quantity INTEGER NOT NULL CHECK(quantity >= 0))')
+    execute(c,'CREATE TABLE IF NOT EXISTS rental_allocations (reference TEXT NOT NULL, product_id TEXT NOT NULL, event_date TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity > 0), PRIMARY KEY(reference,product_id))')
+    execute(c,'CREATE INDEX IF NOT EXISTS rental_allocations_day ON rental_allocations(product_id,event_date)')
+def available_inventory(c,day):
+    rows=execute(c,'SELECT i.product_id,i.quantity-COALESCE(SUM(a.quantity),0) FROM rental_inventory i LEFT JOIN rental_allocations a ON a.product_id=i.product_id AND a.event_date=? GROUP BY i.product_id,i.quantity',(day,)).fetchall()
+    return {pid:max(0,int(qty)) for pid,qty in rows}
+def allocate_rental(c,data):
+    # Internal transaction only; never exposed to anonymous visitors.
+    result=quote(data)
+    if result['mode']!='rental': raise ValueError('Rental required')
+    items=sorted(result['items'],key=lambda item:item['id'])
+    if not DB_URL: execute(c,'BEGIN IMMEDIATE')
+    for item in items:
+        sql='SELECT quantity FROM rental_inventory WHERE product_id=?'+(' FOR UPDATE' if DB_URL else '')
+        if execute(c,sql,(item['id'],)).fetchone() is None: raise ValueError('Stock not configured')
+    available=available_inventory(c,result['event_date'])
+    if any(available.get(item['id'],0)<item['qty'] for item in items): raise ValueError('Insufficient available stock')
+    ref=secrets.token_urlsafe(18)
+    for item in items:
+        execute(c,'INSERT INTO rental_allocations VALUES (?,?,?,?)',(ref,item['id'],result['event_date'],item['qty']))
+    return ref
+
+
+def owner_authorized(header):
+    token=os.environ.get('OWNER_DASHBOARD_TOKEN','')
+    return len(token)>=32 and isinstance(header,str) and secrets.compare_digest(header.encode(),('Bearer '+token).encode())
+def update_inventory(c,pid,qty):
+    if not isinstance(pid,str) or pid not in BY_ID or type(qty) is not int or not 0<=qty<=10000: raise ValueError('Invalid inventory')
+    if not DB_URL: execute(c,'BEGIN IMMEDIATE')
+    execute(c,'INSERT INTO rental_inventory(product_id,quantity) VALUES (?,0) ON CONFLICT(product_id) DO NOTHING',(pid,))
+    execute(c,'SELECT quantity FROM rental_inventory WHERE product_id=?'+(' FOR UPDATE' if DB_URL else ''),(pid,)).fetchone()
+    peak=execute(c,'SELECT COALESCE(MAX(n),0) FROM (SELECT SUM(quantity) AS n FROM rental_allocations WHERE product_id=? AND event_date>=? GROUP BY event_date) AS totals',(pid,date.today().isoformat())).fetchone()[0]
+    if qty<peak: raise ValueError('Quantity below existing allocations')
+    execute(c,'UPDATE rental_inventory SET quantity=? WHERE product_id=?',(qty,pid))
+
 RATE=defaultdict(list); MUTEX=Lock()
 @lru_cache(maxsize=16)
 def gallery_preview(filename):
@@ -75,7 +114,25 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(body)
     def do_GET(self):
         path=urlsplit(self.path).path
+        if path=='/api/owner/overview':
+            if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access unavailable or denied'})
+            try:
+                with db() as c:
+                    stock=dict(execute(c,'SELECT product_id,quantity FROM rental_inventory').fetchall())
+                    bookings=execute(c,'SELECT reference,product_id,event_date,quantity FROM rental_allocations WHERE event_date>=? ORDER BY event_date LIMIT 200',(date.today().isoformat(),)).fetchall()
+                    estimates=execute(c,'SELECT id,mode,total,event_date FROM test_quotes ORDER BY created_at DESC LIMIT 50').fetchall()
+                return self.send(200,{'inventory':[{'id':p['id'],'name':p['name'],'quantity':stock.get(p['id'])} for p in PRODUCTS],'allocations':bookings,'estimates':estimates})
+            except Exception: return self.send(503,{'error':'Owner data unavailable'})
         if path=='/api/catalogue': return self.send(200,{'products':PRODUCTS,'colours':COLOURS,'currency':'CAD','test_only':True,'payments_enabled':False})
+        if path=='/api/availability':
+            try:
+                day=parse_qs(urlsplit(self.path).query).get('date',[''])[0]
+                if date.fromisoformat(day)<date.today(): raise ValueError('Past date')
+            except ValueError: return self.send(400,{'error':'Choose a valid upcoming date'})
+            try:
+                with db() as c: stock=available_inventory(c,day)
+                return self.send(200,{'date':day,'stock':stock,'booking_enabled':False,'configured':bool(stock)})
+            except Exception: return self.send(503,{'error':'Availability unavailable'})
         if path=='/health':
             try:
                 with db() as c: execute(c,'SELECT 1').fetchone()
@@ -92,12 +149,27 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError) as exc:
                 print(f'Gallery image error: {filename}: {type(exc).__name__}', flush=True)
                 return self.send(404,{'error':'Image unavailable'})
-        files={'/':('index.html','text/html'),'/app.js':('app.js','application/javascript'),'/style.css':('style.css','text/css')}
+        files={'/owner':('owner.html','text/html'),'/owner.js':('owner.js','application/javascript'),'/':('index.html','text/html'),'/app.js':('app.js','application/javascript'),'/style.css':('style.css','text/css')}
         if path in files:
             name,mime=files[path]; return self.send(200,(BASE/'public'/name).read_bytes(),mime+'; charset=utf-8')
         return self.send(404,{'error':'Not found'})
     def do_POST(self):
-        if urlsplit(self.path).path!='/api/test-quotes': return self.send(404,{'error':'Not found; payments disabled'})
+        path=urlsplit(self.path).path
+        if path=='/api/owner/inventory':
+            if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access unavailable or denied'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json': return self.send(415,{'error':'JSON required'})
+            origin=self.headers.get('Origin')
+            if origin and urlsplit(origin).netloc!=self.headers.get('Host'): return self.send(403,{'error':'Origin rejected'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=2048: raise ValueError('Invalid size')
+                data=json.loads(self.rfile.read(length))
+                if not isinstance(data,dict) or set(data)!={'id','quantity'}: raise ValueError('Invalid request')
+                with db() as c: update_inventory(c,data['id'],data['quantity'])
+                return self.send(200,{'ok':True})
+            except (ValueError,TypeError): return self.send(400,{'error':'Invalid quantity or below existing allocations'})
+            except Exception: return self.send(503,{'error':'Inventory update failed'})
+        if path!='/api/test-quotes': return self.send(404,{'error':'Not found; payments disabled'})
         if self.headers.get('Content-Type','').split(';')[0]!='application/json': return self.send(415,{'error':'JSON required'})
         origin=self.headers.get('Origin')
         if origin and urlsplit(origin).netloc!=self.headers.get('Host'): return self.send(403,{'error':'Origin rejected'})
