@@ -13,6 +13,8 @@ from threading import Lock
 BASE=Path(__file__).resolve().parent
 PRODUCTS=json.loads((BASE/'catalogue.json').read_text())
 BY_ID={p['id']:p for p in PRODUCTS}
+COLOURS=[["001","Pure White","#FFFFFF"],["002","Matte Black","#232323"],["003","Ivory / Cream","#F3E9D8"],["004","Champagne Beige","#CEB69A"],["005","Blush Pink","#E5B8C2"],["006","Sage Green","#A5B398"],["007","Baby Blue","#B7D5EE"],["008","Navy Blue","#233B60"],["009","Royal Blue","#4169E1"],["010","Emerald Green","#176B50"],["011","Forest Green","#244D36"],["012","Olive Green","#80864C"],["013","Lavender","#C4B3DF"],["014","Lilac","#D8B9DF"],["015","Dusty Rose","#C08081"],["016","Burgundy","#782C43"],["017","Terracotta","#BE694F"],["018","Peach","#F5C2A3"],["019","Mustard","#D4A52E"],["020","Chocolate Brown","#684737"],["021","Taupe","#A49383"],["022","Light Grey","#D5D5D5"],["023","Charcoal","#45474B"],["024","Red","#B92D38"]]
+COLOUR_BY_CODE={c[0]:c for c in COLOURS}
 DB_URL=os.environ.get('DATABASE_URL','')
 LOCAL=os.environ.get('LOCAL_TEST')=='1'
 SQLITE_PATH=os.environ.get('SQLITE_PATH',str(BASE/'test.sqlite3'))
@@ -42,11 +44,13 @@ def quote(data):
     else: day=None
     clean=[]; total=0; seen=set()
     for item in items:
-        if not isinstance(item,dict) or set(item)!={'id','qty'}: raise ValueError('Invalid item')
+        if not isinstance(item,dict) or set(item) not in ({'id','qty'},{'id','qty','colour'}): raise ValueError('Invalid item')
         pid=item['id']; q=item['qty']
         if not isinstance(pid,str) or pid not in BY_ID or pid in seen or type(q) is not int or not 1<=q<=20: raise ValueError('Invalid product or quantity')
-        seen.add(pid); p=BY_ID[pid]; unit=p[mode]; total+=unit*q
-        clean.append({'id':pid,'qty':q,'unit':unit,'name':p['name']})
+        seen.add(pid); p=BY_ID[pid]; code=item.get('colour','001')
+        if not isinstance(code,str) or code not in COLOUR_BY_CODE or (mode=='rental' and code not in ('001','002','003','004','005','006')): raise ValueError('Invalid colour')
+        unit=p[mode]+(6000 if mode=='rental' and code not in ('001','002') else 0); total+=unit*q
+        clean.append({'id':pid,'qty':q,'unit':unit,'name':p['name'],'colour':code,'colour_name':COLOUR_BY_CODE[code][1],'colour_hex':COLOUR_BY_CODE[code][2]})
     return {'mode':mode,'items':clean,'subtotal':total,'event_date':day,'currency':'CAD','test_only':True,'payments_enabled':False}
 RATE=defaultdict(list); MUTEX=Lock()
 @lru_cache(maxsize=16)
@@ -71,7 +75,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(body)
     def do_GET(self):
         path=urlsplit(self.path).path
-        if path=='/api/catalogue': return self.send(200,{'products':PRODUCTS,'currency':'CAD','test_only':True,'payments_enabled':False})
+        if path=='/api/catalogue': return self.send(200,{'products':PRODUCTS,'colours':COLOURS,'currency':'CAD','test_only':True,'payments_enabled':False})
         if path=='/health':
             try:
                 with db() as c: execute(c,'SELECT 1').fetchone()
