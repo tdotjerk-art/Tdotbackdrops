@@ -1,9 +1,12 @@
-import hashlib, hmac, secrets, re, time
+import hashlib, hmac, secrets, re, time, os, smtplib, ssl
+from email.message import EmailMessage
 from datetime import datetime, timezone
 def init_accounts(c,execute):
     execute(c,'CREATE TABLE IF NOT EXISTS customers (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, created_at BIGINT NOT NULL)')
     execute(c,'CREATE TABLE IF NOT EXISTS customer_sessions (digest TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE, expires BIGINT NOT NULL)')
     execute(c,'CREATE INDEX IF NOT EXISTS customer_session_expiry ON customer_sessions(expires)')
+    execute(c,'CREATE TABLE IF NOT EXISTS customer_verified (customer_id TEXT PRIMARY KEY REFERENCES customers(id) ON DELETE CASCADE)')
+    execute(c,'CREATE TABLE IF NOT EXISTS customer_codes (digest TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE, purpose TEXT NOT NULL, expires BIGINT NOT NULL)')
 def normalize_email(email):
     if not isinstance(email,str): raise ValueError('Invalid email')
     email=email.strip().lower()
@@ -23,13 +26,14 @@ def digest(token):
 def register(c,execute,email,password):
     email=normalize_email(email); hashed=password_hash(password); uid=secrets.token_urlsafe(24)
     execute(c,'INSERT INTO customers VALUES (?,?,?,?) ON CONFLICT(email) DO NOTHING',(uid,email,hashed,int(time.time())))
-    # Same response for existing and new accounts; no automatic login.
+    return issue_code(c,execute,email,'verify')
 def login(c,execute,email,password):
     email=normalize_email(email)
     row=execute(c,'SELECT id,password_hash FROM customers WHERE email=?',(email,)).fetchone()
     dummy='00'*16+':'+'00'*64
     valid=password_matches(password,row[1] if row else dummy)
     if not row or not valid:return None
+    if not execute(c,'SELECT customer_id FROM customer_verified WHERE customer_id=?',(row[0],)).fetchone():return None
     token=secrets.token_urlsafe(32);now=int(time.time())
     execute(c,'DELETE FROM customer_sessions WHERE expires<=?',(now,))
     execute(c,'INSERT INTO customer_sessions VALUES (?,?,?)',(digest(token),row[0],now+86400))
@@ -40,3 +44,42 @@ def session_customer(c,execute,token):
     return row[0] if row else None
 def logout(c,execute,token):
     if isinstance(token,str) and 20<=len(token)<=128:execute(c,'DELETE FROM customer_sessions WHERE digest=?',(digest(token),))
+
+def issue_code(c,execute,email,purpose):
+    email=normalize_email(email)
+    row=execute(c,'SELECT id FROM customers WHERE email=?',(email,)).fetchone()
+    if not row:return None
+    verified=execute(c,'SELECT customer_id FROM customer_verified WHERE customer_id=?',(row[0],)).fetchone()
+    if (purpose=='verify' and verified) or (purpose=='reset' and not verified):return None
+    token=secrets.token_urlsafe(32)
+    now=int(time.time())
+    execute(c,'DELETE FROM customer_codes WHERE expires<=?',(now,))
+    execute(c,'INSERT INTO customer_codes VALUES (?,?,?,?)',(digest(token),row[0],purpose,now+1800))
+    return token
+def redeem_code(c,execute,token,purpose,password=None):
+    if not isinstance(token,str) or not 20<=len(token)<=128:raise ValueError('Invalid or expired code')
+    hashed=password_hash(password) if purpose=='reset' else None
+    row=execute(c,'DELETE FROM customer_codes WHERE digest=? AND purpose=? AND expires>? RETURNING customer_id',(digest(token),purpose,int(time.time()))).fetchone()
+    if not row:raise ValueError('Invalid or expired code')
+    uid=row[0]
+    if purpose=='verify':
+        execute(c,'INSERT INTO customer_verified VALUES (?) ON CONFLICT(customer_id) DO NOTHING',(uid,))
+        # Require password set by the verified mailbox owner, preventing pre-registration takeover.
+        if password is None:raise ValueError('Password required')
+        hashed=password_hash(password)
+    execute(c,'UPDATE customers SET password_hash=? WHERE id=?',(hashed,uid))
+    execute(c,'DELETE FROM customer_sessions WHERE customer_id=?',(uid,))
+    execute(c,'DELETE FROM customer_codes WHERE customer_id=?',(uid,))
+def email_configured():
+    return all(os.environ.get(k) for k in ('SMTP_HOST','SMTP_USER','SMTP_PASSWORD','SMTP_FROM','PUBLIC_ORIGIN'))
+def send_code(email,token,purpose):
+    if not token:return
+    if not email_configured():raise RuntimeError('Email not configured')
+    origin=os.environ['PUBLIC_ORIGIN'].rstrip('/')
+    if not origin.startswith('https://'):raise RuntimeError('HTTPS required')
+    msg=EmailMessage()
+    msg['From']=os.environ['SMTP_FROM'];msg['To']=normalize_email(email)
+    msg['Subject']='T Dot Backdrops — '+('Verify your email' if purpose=='verify' else 'Reset your password')
+    msg.set_content('Open this link to set your password: '+origin+'/account#'+purpose+'='+token+'\nThis link expires in 30 minutes. If you did not request it, ignore this email.')
+    with smtplib.SMTP_SSL(os.environ['SMTP_HOST'],int(os.environ.get('SMTP_PORT','465')),timeout=10,context=ssl.create_default_context()) as smtp:
+        smtp.login(os.environ['SMTP_USER'],os.environ['SMTP_PASSWORD']);smtp.send_message(msg)
