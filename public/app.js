@@ -20,7 +20,7 @@ function showDetails(title,img,link,items,concept){
  heading.textContent=title; picture.hidden=!img; if(img)picture.src=img;
  full.hidden=!link; if(link)full.href=link;
  info.replaceChildren();
- if(concept && !items.length){info.append(node('p','Unit name: Pending confirmation'),node('p','Size: Pending confirmation'),node('p','Purchase price: Pending confirmation'),node('p','Rental price: Pending confirmation'));}
+ 
  if(!concept && !items.length){info.append(node('p','Catalogue is loading or unavailable. Close and retry.'));}
  for(const p of items){
   const unit=node('article','','detail-unit');
@@ -29,12 +29,27 @@ function showDetails(title,img,link,items,concept){
  }
  if(!detail.open)detail.showModal();
 }
+
+const gallerySets={
+ 'F334A20F':{name:'Complete White Event Collection',rows:[['Classic arch backdrop trio','24 × 48, 30 × 60, 36 × 72 in',597,195],['Fluted pedestal trio (proposed)','16 in diameter × 30 in high; 20 × 36; 18 × 24',357,120],['Classic portable bar','48 × 20 × 42 in',349,125],['Champagne wall — 24 glasses','36 × 72 in',349,149],['Classic candy cart','48 × 24 × 72 in',549,175],['Welcome stand','60 in high',99,35]],note:'Equipment package total: $2,300 purchase / $799 daily rental. Includes proposed pedestal pricing; flowers, food, drinks, glassware and styling excluded. Larger custom dimensions quoted separately.'},
+ '33CD7158':{name:'Classic Arch Backdrop Trio',rows:[['Small','24 × 48 in',149,45],['Medium','30 × 60 in',199,65],['Large','36 × 72 in',249,85]],note:'Three-piece total: $597 purchase / $195 daily rental. Larger 120 × 96 in concept arrangement available by custom quote.'},
+ 'C2E18B5B':{name:'Fluted Round Cake Pedestal Trio',rows:[['Short pedestal','18 in diameter × 24 in high',89,30],['Medium pedestal','16 in diameter × 30 in high',119,40],['Tall pedestal','20 in diameter × 36 in high',149,50]],note:'Proposed round-pedestal prices based on existing square-stand rates: $357 purchase / $120 daily rental for all three. Backdrops, cake and flowers excluded.'},
+ '85DC525A':{name:'Classic White Portable Bar',rows:[['Standard bar','48 × 20 × 42 in',349,125]],note:'Larger pictured concept: 72 × 24 × 42 in, custom quote. Decorations and drinks excluded.'},
+ '528D8990':{name:'White Champagne Display Wall',rows:[['Standard 24-glass wall','36 × 72 in',349,149]],note:'The picture illustrates a larger capacity than the standard unit. Larger version by custom quote. Glassware, drinks and flowers excluded.'},
+ 'C94CD805':{name:'Classic White Candy Cart',rows:[['Candy cart with canopy','48 × 24 × 72 in',549,175]],note:'Candy, jars, flowers and serving accessories excluded.'},
+ '109D5548':{name:'Arched Welcome Sign Stand',rows:[['Welcome stand','60 in high',99,35]],note:'Flowers and personalized lettering excluded.'},
+ 'AF9167B6':{name:'Protective Backdrop Travel Bag Set',rows:[['Small bag','Fits 24 in panel',49,8],['Medium bag','Fits 30 in panel',59,10],['Large bag','Fits 36 in panel',79,12]],note:'Three-bag total: $187 purchase / $30 daily rental. Equipment not included.'},
+ 'A0C41DDD':{name:'Custom Event Equipment Design Specifications',rows:[],note:'Reference drawing only; not a rental or sale unit. Concept arch arrangement: 120 × 96 in overall; panel widths 36, 48, 36 in. Round pedestals: 16 × 30, 20 × 36 and 18 × 24 in (diameter × height). Custom bar: 72 × 24 × 42 in. Custom manufacturing: request a quote.'}
+};
+
 document.querySelectorAll('.gallery figure').forEach((figure,i)=>{
  const link=figure.querySelector('a'), img=link.querySelector('img');
- const title='Design set '+(i+1);
+ const key=link.getAttribute('href').split('/').pop().split('-')[0];
+ const set=gallerySets[key]; if(!set)return;
+ const title=set.name;
  const caption=node('figcaption',title+' · View details');figure.append(caption);
  link.setAttribute('aria-label','View details for '+title);
- link.addEventListener('click',e=>{e.preventDefault();showDetails(title,img.src,link.href,[],true)});
+ link.addEventListener('click',e=>{e.preventDefault();showDetails(title,img.src,link.href,set.rows.map(([name,size,sale,rental])=>({name,size,sale:sale*100,rental:rental*100})),false); if(!set.rows.length)info.replaceChildren(); info.append(node('p',set.note),node('p','Test showroom · proposed CAD prices before tax; no actual orders.'))});
  caption.addEventListener('click',()=>link.click());
 });
 document.getElementById('products').addEventListener('click',e=>{
