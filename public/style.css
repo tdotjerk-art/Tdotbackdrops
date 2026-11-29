@@ -42,3 +42,12 @@ button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visi
 .size-disclosure[open]{padding:0}
 .size-disclosure[open]>p{padding:12px 15px;color:#26231f;margin:0}
 .size-disclosure>summary:focus-visible{outline:3px solid #c6a36b;outline-offset:-4px}
+
+/* Prominent colour selection, distinct from the green size selector. */
+.colour-disclosure{border:1px solid #a78043;border-radius:8px;background:#fff;padding:0;overflow:hidden}
+.colour-disclosure>summary{background:#e1c18b;color:#241c10;font-size:17px;font-weight:800;letter-spacing:.02em;line-height:1.4;padding:15px 16px;min-height:48px}
+.colour-disclosure>summary:hover{background:#d7b47a}
+.colour-disclosure>summary::marker{color:#503719}
+.colour-disclosure[open]{padding:0 0 12px}
+.colour-disclosure[open]>:not(summary){margin:12px}
+.colour-disclosure>summary:focus-visible{outline:3px solid #21483f;outline-offset:-4px}
