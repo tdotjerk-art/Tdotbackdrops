@@ -1,5 +1,5 @@
-import hashlib, hmac, secrets, re, time, os, smtplib, ssl
-from email.message import EmailMessage
+import hashlib, hmac, secrets, re, time, os, json
+from urllib.request import Request, urlopen
 from datetime import datetime, timezone
 def init_accounts(c,execute):
     execute(c,'CREATE TABLE IF NOT EXISTS customers (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, created_at BIGINT NOT NULL)')
@@ -71,15 +71,12 @@ def redeem_code(c,execute,token,purpose,password=None):
     execute(c,'DELETE FROM customer_sessions WHERE customer_id=?',(uid,))
     execute(c,'DELETE FROM customer_codes WHERE customer_id=?',(uid,))
 def email_configured():
-    return all(os.environ.get(k) for k in ('SMTP_HOST','SMTP_USER','SMTP_PASSWORD','SMTP_FROM','PUBLIC_ORIGIN'))
+    return bool(os.environ.get('BREVO_API_KEY') and os.environ.get('BREVO_SENDER_EMAIL') and os.environ.get('PUBLIC_ORIGIN','').startswith('https://'))
 def send_code(email,token,purpose):
     if not token:return
     if not email_configured():raise RuntimeError('Email not configured')
     origin=os.environ['PUBLIC_ORIGIN'].rstrip('/')
-    if not origin.startswith('https://'):raise RuntimeError('HTTPS required')
-    msg=EmailMessage()
-    msg['From']=os.environ['SMTP_FROM'];msg['To']=normalize_email(email)
-    msg['Subject']='T Dot Backdrops — '+('Verify your email' if purpose=='verify' else 'Reset your password')
-    msg.set_content('Open this link to set your password: '+origin+'/account#'+purpose+'='+token+'\nThis link expires in 30 minutes. If you did not request it, ignore this email.')
-    with smtplib.SMTP_SSL(os.environ['SMTP_HOST'],int(os.environ.get('SMTP_PORT','465')),timeout=10,context=ssl.create_default_context()) as smtp:
-        smtp.login(os.environ['SMTP_USER'],os.environ['SMTP_PASSWORD']);smtp.send_message(msg)
+    payload={'sender':{'name':'Tdot Backdrops','email':normalize_email(os.environ['BREVO_SENDER_EMAIL'])},'to':[{'email':normalize_email(email)}],'subject':'Tdot Backdrops — '+('Verify your email' if purpose=='verify' else 'Reset your password'),'textContent':'Open this link to set your password: '+origin+'/account#'+purpose+'='+token+'\nThis link expires in 30 minutes. If you did not request it, ignore this email.'}
+    req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
+    with urlopen(req,timeout=10) as response:
+        if response.status!=201:raise RuntimeError('Email delivery request failed')
