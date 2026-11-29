@@ -80,3 +80,11 @@ def send_code(email,token,purpose):
     req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
     with urlopen(req,timeout=10) as response:
         if response.status!=201:raise RuntimeError('Email delivery request failed')
+
+def send_test_email():
+    if not email_configured():raise RuntimeError('Email not configured')
+    sender=normalize_email(os.environ['BREVO_SENDER_EMAIL'])
+    payload={'sender':{'name':'Tdot Backdrops','email':sender},'to':[{'email':sender}],'subject':'Tdot Backdrops — Email connection test','textContent':'Your Tdot Backdrops website successfully requested this test email. No customer account or booking was created.'}
+    req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
+    with urlopen(req,timeout=10) as response:
+        if response.status!=201:raise RuntimeError('Email delivery request failed')
