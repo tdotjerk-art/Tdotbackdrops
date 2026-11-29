@@ -139,6 +139,22 @@ class CustomerAccountTests(unittest.TestCase):
         self.assertNotIn(self.password,hashed)
         self.assertTrue(self.a.password_matches(self.password,hashed))
         self.assertFalse(self.a.password_matches('wrong-password-123',hashed))
+class BrevoTests(unittest.TestCase):
+    def test_email_test_request(self):
+        import accounts,json
+        from unittest.mock import MagicMock
+        with patch.dict('os.environ',{'BREVO_API_KEY':'fake-test-key','BREVO_SENDER_EMAIL':'test@example.com','PUBLIC_ORIGIN':'https://example.com'}):
+            with patch('accounts.urlopen') as call:
+                call.return_value.__enter__.return_value.status=201
+                accounts.send_test_email()
+                req=call.call_args.args[0]
+                self.assertEqual(req.full_url,'https://api.brevo.com/v3/smtp/email')
+                self.assertEqual(json.loads(req.data)['to'],[{'email':'test@example.com'}])
+    def test_email_configuration_required(self):
+        import accounts
+        with patch.dict('os.environ',{},clear=True):
+            self.assertFalse(accounts.email_configured())
+            with self.assertRaises(RuntimeError):accounts.send_test_email()
 if __name__=='__main__':unittest.main()
 
 
