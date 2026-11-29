@@ -105,7 +105,7 @@ def update_inventory(c,pid,qty):
 
 RATE=defaultdict(list); MUTEX=Lock()
 AUTH_RATE=defaultdict(list); AUTH_WORK=BoundedSemaphore(2)
-def accounts_enabled(): return os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')=='1'
+def accounts_enabled(): return os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')=='1' and accounts.email_configured()
 @lru_cache(maxsize=16)
 def gallery_preview(filename):
     with Image.open(BASE/filename) as image:
@@ -150,20 +150,29 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<length<=4096:raise ValueError('Invalid request')
             data=json.loads(self.rfile.read(length))
             if not isinstance(data,dict):raise ValueError('Invalid request')
-            cookie=None
+            cookie=None; delivery=None
             with db() as c:
                 if path=='/api/customer/logout':
                     accounts.logout(c,execute,self.customer_token())
                     cookie='__Host-tdot_session=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0'
                 elif path=='/api/customer/register':
                     if set(data)!={'email','password'}:raise ValueError('Invalid request')
-                    accounts.register(c,execute,data['email'],data['password'])
+                    token=accounts.register(c,execute,data['email'],data['password'])
+                    delivery=(data['email'],token,'verify')
+                elif path=='/api/customer/recover':
+                    if set(data)!={'email'}:raise ValueError('Invalid request')
+                    token=accounts.issue_code(c,execute,data['email'],'reset')
+                    delivery=(data['email'],token,'reset')
+                elif path in ('/api/customer/verify','/api/customer/reset'):
+                    if set(data)!={'token','password'}:raise ValueError('Invalid request')
+                    accounts.redeem_code(c,execute,data['token'],path.rsplit('/',1)[1],data['password'])
                 elif path=='/api/customer/login':
                     if set(data)!={'email','password'}:raise ValueError('Invalid request')
                     token=accounts.login(c,execute,data['email'],data['password'])
                     if not token:return self.send(401,{'error':'Invalid email or password'})
                     accounts.logout(c,execute,self.customer_token())
                     cookie='__Host-tdot_session='+token+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=86400'
+            if delivery: accounts.send_code(*delivery)
             return self.send(200,{'ok':True},cookie=cookie)
         except (ValueError,TypeError):return self.send(400,{'error':'Invalid email, password or request'})
         except Exception:return self.send(503,{'error':'Account service unavailable'})
@@ -222,7 +231,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(404,{'error':'Not found'})
     def do_POST(self):
         path=urlsplit(self.path).path
-        if path in ('/api/customer/register','/api/customer/login','/api/customer/logout'):return self.customer_post(path)
+        if path in ('/api/customer/register','/api/customer/login','/api/customer/logout','/api/customer/recover','/api/customer/verify','/api/customer/reset'):return self.customer_post(path)
         if path in ('/api/owner/inventory','/api/owner/prices'):
             if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access unavailable or denied'})
             if self.headers.get('Content-Type','').split(';')[0]!='application/json': return self.send(415,{'error':'JSON required'})
