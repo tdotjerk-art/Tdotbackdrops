@@ -101,6 +101,44 @@ class PriceTests(unittest.TestCase):
         for sale,rent in [(0,100),(-1,100),(True,100),(100,0),(100,1.5)]:
             with self.assertRaises(ValueError):update_prices(self.conn,'BP02-L',sale,rent)
         with self.assertRaises(ValueError):update_prices(self.conn,'invalid',100,100)
+class CustomerAccountTests(unittest.TestCase):
+    def setUp(self):
+        import accounts
+        self.a=accounts
+        self.c=sqlite3.connect(':memory:')
+        self.addCleanup(self.c.close)
+        self.x=lambda c,sql,args=():c.execute(sql,args)
+        self.a.init_accounts(self.c,self.x)
+        self.email='test@example.com'
+        self.password='test-password-12345'
+    def test_verify_login_logout(self):
+        code=self.a.register(self.c,self.x,self.email,self.password)
+        self.assertIsNone(self.a.login(self.c,self.x,self.email,self.password))
+        self.a.redeem_code(self.c,self.x,code,'verify','mailbox-owner-password')
+        self.assertIsNone(self.a.login(self.c,self.x,self.email,self.password))
+        token=self.a.login(self.c,self.x,self.email,'mailbox-owner-password')
+        self.assertEqual(self.a.session_customer(self.c,self.x,token),self.email)
+        self.a.logout(self.c,self.x,token)
+        self.assertIsNone(self.a.session_customer(self.c,self.x,token))
+        with self.assertRaises(ValueError):self.a.redeem_code(self.c,self.x,code,'verify',self.password)
+    def test_reset_revokes_session(self):
+        code=self.a.register(self.c,self.x,self.email,self.password)
+        self.a.redeem_code(self.c,self.x,code,'verify',self.password)
+        session=self.a.login(self.c,self.x,self.email,self.password)
+        code=self.a.issue_code(self.c,self.x,self.email,'reset')
+        self.a.redeem_code(self.c,self.x,code,'reset','new-password-12345')
+        self.assertIsNone(self.a.session_customer(self.c,self.x,session))
+        self.assertIsNone(self.a.login(self.c,self.x,self.email,self.password))
+        self.assertTrue(self.a.login(self.c,self.x,self.email,'new-password-12345'))
+    def test_expired_code(self):
+        code=self.a.register(self.c,self.x,self.email,self.password)
+        self.c.execute('UPDATE customer_codes SET expires=0')
+        with self.assertRaises(ValueError):self.a.redeem_code(self.c,self.x,code,'verify',self.password)
+    def test_password_hash(self):
+        hashed=self.a.password_hash(self.password)
+        self.assertNotIn(self.password,hashed)
+        self.assertTrue(self.a.password_matches(self.password,hashed))
+        self.assertFalse(self.a.password_matches('wrong-password-123',hashed))
 if __name__=='__main__':unittest.main()
 
 
