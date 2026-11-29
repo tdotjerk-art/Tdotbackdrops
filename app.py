@@ -1,5 +1,8 @@
 """Test storefront: no payments, bookings or personal information."""
 import json, os, sqlite3, secrets, time
+import accounts
+from http.cookies import SimpleCookie
+from threading import BoundedSemaphore
 from io import BytesIO
 from functools import lru_cache
 from PIL import Image, ImageOps
@@ -37,6 +40,7 @@ def init():
     with db() as c:
         execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
         init_inventory(c)
+        accounts.init_accounts(c,execute)
         execute(c,'CREATE TABLE IF NOT EXISTS product_prices (product_id TEXT PRIMARY KEY, sale INTEGER NOT NULL CHECK(sale > 0), rental INTEGER NOT NULL CHECK(rental > 0))')
 def current_products(c):
     prices={pid:(sale,rental) for pid,sale,rental in execute(c,'SELECT product_id,sale,rental FROM product_prices').fetchall()}
@@ -100,6 +104,8 @@ def update_inventory(c,pid,qty):
     execute(c,'UPDATE rental_inventory SET quantity=? WHERE product_id=?',(qty,pid))
 
 RATE=defaultdict(list); MUTEX=Lock()
+AUTH_RATE=defaultdict(list); AUTH_WORK=BoundedSemaphore(2)
+def accounts_enabled(): return os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')=='1' and accounts.email_configured()
 @lru_cache(maxsize=16)
 def gallery_preview(filename):
     with Image.open(BASE/filename) as image:
@@ -114,14 +120,71 @@ class Handler(BaseHTTPRequestHandler):
         self.request.settimeout(15)
         super().setup()
     def log_message(self,*args): pass
-    def send(self,status,body,mime='application/json; charset=utf-8',cache='no-store'):
+    def send(self,status,body,mime='application/json; charset=utf-8',cache='no-store',cookie=None):
         if not isinstance(body,bytes): body=json.dumps(body).encode()
         self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(body)))
         self.send_header('Cache-Control',cache); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','no-referrer')
         self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+        if cookie: self.send_header('Set-Cookie',cookie)
         self.end_headers(); self.wfile.write(body)
+    def customer_token(self):
+        try:
+            jar=SimpleCookie(self.headers.get('Cookie',''))
+            return jar['__Host-tdot_session'].value if '__Host-tdot_session' in jar else None
+        except Exception:return None
+    def customer_post(self,path):
+        if not accounts_enabled():return self.send(503,{'error':'Customer accounts are not enabled yet'})
+        if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+        if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+        with MUTEX:
+            now=time.monotonic()
+            for k in list(AUTH_RATE):
+                AUTH_RATE[k]=[t for t in AUTH_RATE[k] if now-t<300]
+                if not AUTH_RATE[k]:del AUTH_RATE[k]
+            key=self.client_address[0]
+            if len(AUTH_RATE[key])>=12:return self.send(429,{'error':'Try again later'})
+            AUTH_RATE[key].append(now)
+        if not AUTH_WORK.acquire(blocking=False):return self.send(429,{'error':'Try again later'})
+        try:
+            length=int(self.headers.get('Content-Length','0'))
+            if not 0<length<=4096:raise ValueError('Invalid request')
+            data=json.loads(self.rfile.read(length))
+            if not isinstance(data,dict):raise ValueError('Invalid request')
+            cookie=None; delivery=None
+            with db() as c:
+                if path=='/api/customer/logout':
+                    accounts.logout(c,execute,self.customer_token())
+                    cookie='__Host-tdot_session=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0'
+                elif path=='/api/customer/register':
+                    if set(data)!={'email','password'}:raise ValueError('Invalid request')
+                    token=accounts.register(c,execute,data['email'],data['password'])
+                    delivery=(data['email'],token,'verify')
+                elif path=='/api/customer/recover':
+                    if set(data)!={'email'}:raise ValueError('Invalid request')
+                    token=accounts.issue_code(c,execute,data['email'],'reset')
+                    delivery=(data['email'],token,'reset')
+                elif path in ('/api/customer/verify','/api/customer/reset'):
+                    if set(data)!={'token','password'}:raise ValueError('Invalid request')
+                    accounts.redeem_code(c,execute,data['token'],path.rsplit('/',1)[1],data['password'])
+                elif path=='/api/customer/login':
+                    if set(data)!={'email','password'}:raise ValueError('Invalid request')
+                    token=accounts.login(c,execute,data['email'],data['password'])
+                    if not token:return self.send(401,{'error':'Invalid email or password'})
+                    accounts.logout(c,execute,self.customer_token())
+                    cookie='__Host-tdot_session='+token+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=86400'
+            if delivery: accounts.send_code(*delivery)
+            return self.send(200,{'ok':True},cookie=cookie)
+        except (ValueError,TypeError):return self.send(400,{'error':'Invalid email, password or request'})
+        except Exception:return self.send(503,{'error':'Account service unavailable'})
+        finally:AUTH_WORK.release()
     def do_GET(self):
         path=urlsplit(self.path).path
+        if path=='/api/customer/session':
+            if not accounts_enabled():return self.send(200,{'enabled':False,'email':None})
+            try:
+                with db() as c: email=accounts.session_customer(c,execute,self.customer_token())
+                return self.send(200,{'enabled':True,'email':email})
+            except Exception:return self.send(503,{'error':'Account service unavailable'})
         if path=='/api/owner/overview':
             if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access unavailable or denied'})
             try:
@@ -162,12 +225,25 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError) as exc:
                 print(f'Gallery image error: {filename}: {type(exc).__name__}', flush=True)
                 return self.send(404,{'error':'Image unavailable'})
-        files={'/owner':('owner.html','text/html'),'/owner.js':('owner.js','application/javascript'),'/':('index.html','text/html'),'/app.js':('app.js','application/javascript'),'/style.css':('style.css','text/css')}
+        files={'/account':('account.html','text/html'),'/account.js':('account.js','application/javascript'),'/owner':('owner.html','text/html'),'/owner.js':('owner.js','application/javascript'),'/':('index.html','text/html'),'/app.js':('app.js','application/javascript'),'/style.css':('style.css','text/css')}
         if path in files:
             name,mime=files[path]; return self.send(200,(BASE/'public'/name).read_bytes(),mime+'; charset=utf-8')
         return self.send(404,{'error':'Not found'})
     def do_POST(self):
         path=urlsplit(self.path).path
+        if path in ('/api/customer/register','/api/customer/login','/api/customer/logout','/api/customer/recover','/api/customer/verify','/api/customer/reset'):return self.customer_post(path)
+        if path=='/api/owner/email-test':
+            if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access denied'})
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if not accounts.email_configured():return self.send(503,{'error':'Email not configured'})
+            with MUTEX:
+                now=time.monotonic()
+                if AUTH_RATE.get('owner-email-test') and now-AUTH_RATE['owner-email-test'][-1]<60:return self.send(429,{'error':'Wait one minute before another test'})
+                AUTH_RATE['owner-email-test']=[now]
+            try:
+                accounts.send_test_email()
+                return self.send(200,{'ok':True,'message':'Brevo accepted the test email. Check your sender inbox and spam folder.'})
+            except Exception:return self.send(503,{'error':'Brevo did not accept the test email. Check sender and API key configuration.'})
         if path in ('/api/owner/inventory','/api/owner/prices'):
             if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access unavailable or denied'})
             if self.headers.get('Content-Type','').split(';')[0]!='application/json': return self.send(415,{'error':'JSON required'})

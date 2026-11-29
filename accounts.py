@@ -1,0 +1,90 @@
+import hashlib, hmac, secrets, re, time, os, json
+from urllib.request import Request, urlopen
+from datetime import datetime, timezone
+def init_accounts(c,execute):
+    execute(c,'CREATE TABLE IF NOT EXISTS customers (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, created_at BIGINT NOT NULL)')
+    execute(c,'CREATE TABLE IF NOT EXISTS customer_sessions (digest TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE, expires BIGINT NOT NULL)')
+    execute(c,'CREATE INDEX IF NOT EXISTS customer_session_expiry ON customer_sessions(expires)')
+    execute(c,'CREATE TABLE IF NOT EXISTS customer_verified (customer_id TEXT PRIMARY KEY REFERENCES customers(id) ON DELETE CASCADE)')
+    execute(c,'CREATE TABLE IF NOT EXISTS customer_codes (digest TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE, purpose TEXT NOT NULL, expires BIGINT NOT NULL)')
+def normalize_email(email):
+    if not isinstance(email,str): raise ValueError('Invalid email')
+    email=email.strip().lower()
+    if len(email)>254 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email): raise ValueError('Invalid email')
+    return email
+def password_hash(password):
+    if not isinstance(password,str) or not 12<=len(password)<=128 or len(password.encode())>512: raise ValueError('Use 12–128 characters')
+    salt=secrets.token_bytes(16)
+    return salt.hex()+':'+hashlib.scrypt(password.encode(),salt=salt,n=32768,r=8,p=1,maxmem=67108864).hex()
+def password_matches(password,stored):
+    if not isinstance(password,str) or not 12<=len(password)<=128 or len(password.encode())>512:return False
+    salt,expected=stored.split(':')
+    actual=hashlib.scrypt(password.encode(),salt=bytes.fromhex(salt),n=32768,r=8,p=1,maxmem=67108864).hex()
+    return hmac.compare_digest(actual,expected)
+def digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+def register(c,execute,email,password):
+    email=normalize_email(email); hashed=password_hash(password); uid=secrets.token_urlsafe(24)
+    execute(c,'INSERT INTO customers VALUES (?,?,?,?) ON CONFLICT(email) DO NOTHING',(uid,email,hashed,int(time.time())))
+    return issue_code(c,execute,email,'verify')
+def login(c,execute,email,password):
+    email=normalize_email(email)
+    row=execute(c,'SELECT id,password_hash FROM customers WHERE email=?',(email,)).fetchone()
+    dummy='00'*16+':'+'00'*64
+    valid=password_matches(password,row[1] if row else dummy)
+    if not row or not valid:return None
+    if not execute(c,'SELECT customer_id FROM customer_verified WHERE customer_id=?',(row[0],)).fetchone():return None
+    token=secrets.token_urlsafe(32);now=int(time.time())
+    execute(c,'DELETE FROM customer_sessions WHERE expires<=?',(now,))
+    execute(c,'INSERT INTO customer_sessions VALUES (?,?,?)',(digest(token),row[0],now+86400))
+    return token
+def session_customer(c,execute,token):
+    if not isinstance(token,str) or not 20<=len(token)<=128:return None
+    row=execute(c,'SELECT customers.email FROM customer_sessions JOIN customers ON customers.id=customer_sessions.customer_id WHERE digest=? AND expires>?',(digest(token),int(time.time()))).fetchone()
+    return row[0] if row else None
+def logout(c,execute,token):
+    if isinstance(token,str) and 20<=len(token)<=128:execute(c,'DELETE FROM customer_sessions WHERE digest=?',(digest(token),))
+
+def issue_code(c,execute,email,purpose):
+    email=normalize_email(email)
+    row=execute(c,'SELECT id FROM customers WHERE email=?',(email,)).fetchone()
+    if not row:return None
+    verified=execute(c,'SELECT customer_id FROM customer_verified WHERE customer_id=?',(row[0],)).fetchone()
+    if (purpose=='verify' and verified) or (purpose=='reset' and not verified):return None
+    token=secrets.token_urlsafe(32)
+    now=int(time.time())
+    execute(c,'DELETE FROM customer_codes WHERE expires<=?',(now,))
+    execute(c,'INSERT INTO customer_codes VALUES (?,?,?,?)',(digest(token),row[0],purpose,now+1800))
+    return token
+def redeem_code(c,execute,token,purpose,password=None):
+    if not isinstance(token,str) or not 20<=len(token)<=128:raise ValueError('Invalid or expired code')
+    hashed=password_hash(password) if purpose=='reset' else None
+    row=execute(c,'DELETE FROM customer_codes WHERE digest=? AND purpose=? AND expires>? RETURNING customer_id',(digest(token),purpose,int(time.time()))).fetchone()
+    if not row:raise ValueError('Invalid or expired code')
+    uid=row[0]
+    if purpose=='verify':
+        execute(c,'INSERT INTO customer_verified VALUES (?) ON CONFLICT(customer_id) DO NOTHING',(uid,))
+        # Require password set by the verified mailbox owner, preventing pre-registration takeover.
+        if password is None:raise ValueError('Password required')
+        hashed=password_hash(password)
+    execute(c,'UPDATE customers SET password_hash=? WHERE id=?',(hashed,uid))
+    execute(c,'DELETE FROM customer_sessions WHERE customer_id=?',(uid,))
+    execute(c,'DELETE FROM customer_codes WHERE customer_id=?',(uid,))
+def email_configured():
+    return bool(os.environ.get('BREVO_API_KEY') and os.environ.get('BREVO_SENDER_EMAIL') and os.environ.get('PUBLIC_ORIGIN','').startswith('https://'))
+def send_code(email,token,purpose):
+    if not token:return
+    if not email_configured():raise RuntimeError('Email not configured')
+    origin=os.environ['PUBLIC_ORIGIN'].rstrip('/')
+    payload={'sender':{'name':'Tdot Backdrops','email':normalize_email(os.environ['BREVO_SENDER_EMAIL'])},'to':[{'email':normalize_email(email)}],'subject':'Tdot Backdrops — '+('Verify your email' if purpose=='verify' else 'Reset your password'),'textContent':'Open this link to set your password: '+origin+'/account#'+purpose+'='+token+'\nThis link expires in 30 minutes. If you did not request it, ignore this email.'}
+    req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
+    with urlopen(req,timeout=10) as response:
+        if response.status!=201:raise RuntimeError('Email delivery request failed')
+
+def send_test_email():
+    if not email_configured():raise RuntimeError('Email not configured')
+    sender=normalize_email(os.environ['BREVO_SENDER_EMAIL'])
+    payload={'sender':{'name':'Tdot Backdrops','email':sender},'to':[{'email':sender}],'subject':'Tdot Backdrops — Email connection test','textContent':'Your Tdot Backdrops website successfully requested this test email. No customer account or booking was created.'}
+    req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
+    with urlopen(req,timeout=10) as response:
+        if response.status!=201:raise RuntimeError('Email delivery request failed')
