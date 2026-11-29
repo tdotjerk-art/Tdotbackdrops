@@ -6,7 +6,7 @@ from PIL import Image, ImageOps
 from pathlib import Path
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from contextlib import contextmanager
 from collections import defaultdict
 from threading import Lock
@@ -34,7 +34,9 @@ def db():
 def execute(conn,sql,args=()):
     return conn.execute(sql.replace('?', '%s') if DB_URL else sql,args)
 def init():
-    with db() as c: execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
+    with db() as c:
+        execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
+        init_inventory(c)
 def quote(data):
     if not isinstance(data,dict) or set(data)-{'mode','items','event_date'}: raise ValueError('Invalid request')
     mode=data.get('mode'); items=data.get('items'); day=data.get('event_date')
@@ -52,6 +54,30 @@ def quote(data):
         unit=p[mode]+(6000 if mode=='rental' and code not in ('001','002') else 0); total+=unit*q
         clean.append({'id':pid,'qty':q,'unit':unit,'name':p['name'],'colour':code,'colour_name':COLOUR_BY_CODE[code][1],'colour_hex':COLOUR_BY_CODE[code][2]})
     return {'mode':mode,'items':clean,'subtotal':total,'event_date':day,'currency':'CAD','test_only':True,'payments_enabled':False}
+
+def init_inventory(c):
+    execute(c,'CREATE TABLE IF NOT EXISTS rental_inventory (product_id TEXT PRIMARY KEY, quantity INTEGER NOT NULL CHECK(quantity >= 0))')
+    execute(c,'CREATE TABLE IF NOT EXISTS rental_allocations (reference TEXT NOT NULL, product_id TEXT NOT NULL, event_date TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity > 0), PRIMARY KEY(reference,product_id))')
+    execute(c,'CREATE INDEX IF NOT EXISTS rental_allocations_day ON rental_allocations(product_id,event_date)')
+def available_inventory(c,day):
+    rows=execute(c,'SELECT i.product_id,i.quantity-COALESCE(SUM(a.quantity),0) FROM rental_inventory i LEFT JOIN rental_allocations a ON a.product_id=i.product_id AND a.event_date=? GROUP BY i.product_id,i.quantity',(day,)).fetchall()
+    return {pid:max(0,int(qty)) for pid,qty in rows}
+def allocate_rental(c,data):
+    # Internal transaction only; never exposed to anonymous visitors.
+    result=quote(data)
+    if result['mode']!='rental': raise ValueError('Rental required')
+    items=sorted(result['items'],key=lambda item:item['id'])
+    if not DB_URL: execute(c,'BEGIN IMMEDIATE')
+    for item in items:
+        sql='SELECT quantity FROM rental_inventory WHERE product_id=?'+(' FOR UPDATE' if DB_URL else '')
+        if execute(c,sql,(item['id'],)).fetchone() is None: raise ValueError('Stock not configured')
+    available=available_inventory(c,result['event_date'])
+    if any(available.get(item['id'],0)<item['qty'] for item in items): raise ValueError('Insufficient available stock')
+    ref=secrets.token_urlsafe(18)
+    for item in items:
+        execute(c,'INSERT INTO rental_allocations VALUES (?,?,?,?)',(ref,item['id'],result['event_date'],item['qty']))
+    return ref
+
 RATE=defaultdict(list); MUTEX=Lock()
 @lru_cache(maxsize=16)
 def gallery_preview(filename):
@@ -76,6 +102,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path=urlsplit(self.path).path
         if path=='/api/catalogue': return self.send(200,{'products':PRODUCTS,'colours':COLOURS,'currency':'CAD','test_only':True,'payments_enabled':False})
+        if path=='/api/availability':
+            try:
+                day=parse_qs(urlsplit(self.path).query).get('date',[''])[0]
+                if date.fromisoformat(day)<date.today(): raise ValueError('Past date')
+            except ValueError: return self.send(400,{'error':'Choose a valid upcoming date'})
+            try:
+                with db() as c: stock=available_inventory(c,day)
+                return self.send(200,{'date':day,'stock':stock,'booking_enabled':False,'configured':bool(stock)})
+            except Exception: return self.send(503,{'error':'Availability unavailable'})
         if path=='/health':
             try:
                 with db() as c: execute(c,'SELECT 1').fetchone()
