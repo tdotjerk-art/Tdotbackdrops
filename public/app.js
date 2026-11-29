@@ -20,8 +20,8 @@ function showDetails(title,img,link,items,concept){
  heading.textContent=title; picture.hidden=!img; if(img)picture.src=img;
  full.hidden=!link; if(link)full.href=link;
  info.replaceChildren();
- if(concept)info.append(node('p','Concept image: exact unit names, dimensions and set pricing are not yet confirmed. Select a proposed catalogue unit below to see its individual prices.'));
- if(!items.length){info.append(node('p','Catalogue is loading or unavailable. Close and retry.'));}
+ if(concept && !items.length){info.append(node('p','Unit name: Pending confirmation'),node('p','Size: Pending confirmation'),node('p','Purchase price: Pending confirmation'),node('p','Rental price: Pending confirmation'));}
+ if(!concept && !items.length){info.append(node('p','Catalogue is loading or unavailable. Close and retry.'));}
  for(const p of items){
   const unit=node('article','','detail-unit');
   unit.append(node('h3',p.name),node('p','Size: '+p.size),node('p','Purchase: '+money(p.sale)),node('p','Rental: '+money(p.rental)+' / day'));
@@ -34,7 +34,7 @@ document.querySelectorAll('.gallery figure').forEach((figure,i)=>{
  const title='Design set '+(i+1);
  const caption=node('figcaption',title+' · View details');figure.append(caption);
  link.setAttribute('aria-label','View details for '+title);
- link.addEventListener('click',e=>{e.preventDefault();showDetails(title,img.src,link.href,products,true)});
+ link.addEventListener('click',e=>{e.preventDefault();showDetails(title,img.src,link.href,[],true)});
  caption.addEventListener('click',()=>link.click());
 });
 document.getElementById('products').addEventListener('click',e=>{
