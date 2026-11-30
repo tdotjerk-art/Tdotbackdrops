@@ -29,6 +29,7 @@ def register(c,execute,email,password):
     return issue_code(c,execute,email,'verify')
 def login(c,execute,email,password):
     email=normalize_email(email)
+    execute(c,'UPDATE customers SET email=email WHERE email=?',(email,))
     row=execute(c,'SELECT id,password_hash FROM customers WHERE email=?',(email,)).fetchone()
     dummy='00'*16+':'+'00'*64
     valid=password_matches(password,row[1] if row else dummy)
@@ -47,6 +48,7 @@ def logout(c,execute,token):
 
 def issue_code(c,execute,email,purpose):
     email=normalize_email(email)
+    execute(c,'UPDATE customers SET email=email WHERE email=?',(email,))
     row=execute(c,'SELECT id FROM customers WHERE email=?',(email,)).fetchone()
     if not row:return None
     verified=execute(c,'SELECT customer_id FROM customer_verified WHERE customer_id=?',(row[0],)).fetchone()
@@ -58,15 +60,17 @@ def issue_code(c,execute,email,purpose):
     return token
 def redeem_code(c,execute,token,purpose,password=None):
     if not isinstance(token,str) or not 20<=len(token)<=128:raise ValueError('Invalid or expired code')
-    hashed=password_hash(password) if purpose=='reset' else None
+    if purpose not in ('verify','reset'):raise ValueError('Invalid purpose')
+    hashed=password_hash(password)
+    candidate=execute(c,'SELECT customer_id FROM customer_codes WHERE digest=? AND purpose=? AND expires>?',(digest(token),purpose,int(time.time()))).fetchone()
+    if not candidate:raise ValueError('Invalid or expired code')
+    execute(c,'UPDATE customers SET email=email WHERE id=?',(candidate[0],))
     row=execute(c,'DELETE FROM customer_codes WHERE digest=? AND purpose=? AND expires>? RETURNING customer_id',(digest(token),purpose,int(time.time()))).fetchone()
     if not row:raise ValueError('Invalid or expired code')
     uid=row[0]
     if purpose=='verify':
-        execute(c,'INSERT INTO customer_verified VALUES (?) ON CONFLICT(customer_id) DO NOTHING',(uid,))
-        # Require password set by the verified mailbox owner, preventing pre-registration takeover.
-        if password is None:raise ValueError('Password required')
-        hashed=password_hash(password)
+        if execute(c,'SELECT customer_id FROM customer_verified WHERE customer_id=?',(uid,)).fetchone():raise ValueError('Already verified')
+        execute(c,'INSERT INTO customer_verified VALUES (?)',(uid,))
     execute(c,'UPDATE customers SET password_hash=? WHERE id=?',(hashed,uid))
     execute(c,'DELETE FROM customer_sessions WHERE customer_id=?',(uid,))
     execute(c,'DELETE FROM customer_codes WHERE customer_id=?',(uid,))
