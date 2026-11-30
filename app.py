@@ -105,7 +105,9 @@ def update_inventory(c,pid,qty):
 
 RATE=defaultdict(list); MUTEX=Lock()
 AUTH_RATE=defaultdict(list); AUTH_WORK=BoundedSemaphore(2)
-def accounts_enabled(): return os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')=='1' and accounts.email_configured()
+def accounts_enabled(): return os.environ.get('CUSTOMER_ACCOUNTS_ENABLED') in ('1','pilot') and accounts.email_configured()
+def pilot_email_allowed(email):
+    return os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')!='pilot' or accounts.normalize_email(email)==accounts.normalize_email(os.environ['BREVO_SENDER_EMAIL'])
 @lru_cache(maxsize=16)
 def gallery_preview(filename):
     with Image.open(BASE/filename) as image:
@@ -150,6 +152,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<length<=4096:raise ValueError('Invalid request')
             data=json.loads(self.rfile.read(length))
             if not isinstance(data,dict):raise ValueError('Invalid request')
+            if path in ('/api/customer/register','/api/customer/login','/api/customer/recover') and not pilot_email_allowed(data.get('email')):return self.send(403,{'error':'Customer accounts are currently in private testing'})
             cookie=None; delivery=None
             with db() as c:
                 if path=='/api/customer/logout':
@@ -183,7 +186,7 @@ class Handler(BaseHTTPRequestHandler):
             if not accounts_enabled():return self.send(200,{'enabled':False,'email':None})
             try:
                 with db() as c: email=accounts.session_customer(c,execute,self.customer_token())
-                return self.send(200,{'enabled':True,'email':email})
+                return self.send(200,{'enabled':True,'email':email,'pilot':os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')=='pilot'})
             except Exception:return self.send(503,{'error':'Account service unavailable'})
         if path=='/api/owner/overview':
             if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access unavailable or denied'})
