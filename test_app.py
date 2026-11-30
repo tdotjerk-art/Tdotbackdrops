@@ -147,6 +147,15 @@ class CustomerAccountTests(unittest.TestCase):
         self.assertNotIn(self.password,hashed)
         self.assertTrue(self.a.password_matches(self.password,hashed))
         self.assertFalse(self.a.password_matches('wrong-password-123',hashed))
+class PilotTests(unittest.TestCase):
+    def test_private_pilot(self):
+        from app import pilot_email_allowed,accounts_enabled
+        with patch.dict('os.environ',{'CUSTOMER_ACCOUNTS_ENABLED':'pilot','BREVO_API_KEY':'test','BREVO_SENDER_EMAIL':'test@example.com','PUBLIC_ORIGIN':'https://example.com'}):
+            self.assertTrue(accounts_enabled())
+            self.assertTrue(pilot_email_allowed('TEST@example.com'))
+            self.assertFalse(pilot_email_allowed('other@example.com'))
+        with patch.dict('os.environ',{'CUSTOMER_ACCOUNTS_ENABLED':'0'}):
+            self.assertFalse(accounts_enabled())
 class BrevoTests(unittest.TestCase):
     def test_email_test_request(self):
         import accounts,json
