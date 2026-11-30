@@ -130,6 +130,14 @@ class CustomerAccountTests(unittest.TestCase):
         self.assertIsNone(self.a.session_customer(self.c,self.x,session))
         self.assertIsNone(self.a.login(self.c,self.x,self.email,self.password))
         self.assertTrue(self.a.login(self.c,self.x,self.email,'new-password-12345'))
+    def test_multiple_verification_links_invalidated(self):
+        first=self.a.register(self.c,self.x,self.email,self.password)
+        second=self.a.issue_code(self.c,self.x,self.email,'verify')
+        self.a.redeem_code(self.c,self.x,first,'verify',self.password)
+        with self.assertRaises(ValueError):
+            self.a.redeem_code(self.c,self.x,second,'verify','different-password-123')
+        self.assertIsNone(self.a.issue_code(self.c,self.x,self.email,'verify'))
+        self.assertTrue(self.a.login(self.c,self.x,self.email,self.password))
     def test_expired_code(self):
         code=self.a.register(self.c,self.x,self.email,self.password)
         self.c.execute('UPDATE customer_codes SET expires=0')
