@@ -19,12 +19,18 @@ class QuoteTests(unittest.TestCase):
     def test_standard_white(self):
         r=quote({'mode':'rental','event_date':'2099-01-01','items':[{'id':'BP02-L','qty':1,'colour':'001'}]})
         self.assertEqual(r['subtotal'],8500)
-    def test_black_purchase_no_surcharge(self):
+    def test_black_purchase_surcharge(self):
         r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':1,'colour':'002'}]})
+        self.assertEqual(r['subtotal'],30900)
+    def test_white_purchase(self):
+        r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':1,'colour':'001'}]})
         self.assertEqual(r['subtotal'],24900)
+    def test_purchase_colour_quantity(self):
+        r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':2,'colour':'002'}]})
+        self.assertEqual(r['subtotal'],61800)
     def test_purchase_colour(self):
         r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':1,'colour':'024'}]})
-        self.assertEqual(r['subtotal'],24900)
+        self.assertEqual(r['subtotal'],30900)
         self.assertEqual(r['items'][0]['colour'],'024')
     def test_invalid_colour(self):
         for mode,code in [('rental','024'),('sale','999')]:
