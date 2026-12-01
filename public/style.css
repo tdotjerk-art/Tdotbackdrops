@@ -70,3 +70,15 @@ button.quote-added:disabled{background:#21483f;color:#fff;border-color:#21483f;o
 .quote-add{white-space:normal;max-width:100%}
 .size-option{padding:12px;border-bottom:1px solid #ded5c7}
 .size-option:last-child{border-bottom:0}
+
+/* Keep colour choices directly above each product's quote button. */
+.product-colour-controls{display:flex;flex-direction:column;gap:8px;margin:12px 0;padding:10px;border:1px solid #ded5c7;border-radius:8px;background:#faf8f4}
+.product-colour-title{font-size:15px;color:#21483f}
+.product-colour-selected,.product-colour-price{font-size:13px!important;font-weight:650;margin:0!important;overflow-wrap:anywhere}
+.quick-colour-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.quick-colour{display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px;width:100%;min-width:0;margin:0!important;padding:6px 3px;background:white;border:1px solid #ded5c7;color:#26231f;font-size:11px;overflow-wrap:anywhere}
+.quick-colour[aria-pressed=true]{outline:2px solid #21483f;outline-offset:-2px;background:#edf4ef}
+.quick-swatch{width:100%;height:24px;border:1px solid #b4ada3;border-radius:4px}
+.quick-colour small{font-size:10px;font-weight:600}
+.extra-colours{font-size:13px}.extra-colours>summary{cursor:pointer;color:#72512e;font-weight:650;padding:8px 0}
+#products{align-items:start}
