@@ -1,6 +1,6 @@
 import unittest, sqlite3
 from unittest.mock import patch
-from app import quote, init_inventory, available_inventory, allocate_rental, owner_authorized, update_inventory, current_products, update_prices
+from app import pilot_reserve, pilot_cancel, pilot_list, quote, init_inventory, available_inventory, allocate_rental, owner_authorized, update_inventory, current_products, update_prices
 class QuoteTests(unittest.TestCase):
     def test_server_price(self):
         r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':2}]});self.assertEqual(r['subtotal'],49800);self.assertFalse(r['payments_enabled'])
@@ -81,6 +81,25 @@ class InventoryTests(unittest.TestCase):
         for qty in [-1, True, 10001]:
             with self.assertRaises(ValueError):
                 with self.conn: update_inventory(self.conn,'BP02-L',qty)
+class PilotReservationTests(InventoryTests):
+    def test_pilot_isolated_and_cancellable(self):
+        self.conn.execute('CREATE TABLE product_prices (product_id TEXT PRIMARY KEY, sale INTEGER NOT NULL, rental INTEGER NOT NULL)')
+        self.conn.commit()
+        with self.conn: r=pilot_reserve(self.conn,self.request(2))
+        self.assertTrue(r['reference'].startswith('TEST-'))
+        self.assertEqual(available_inventory(self.conn,'2099-01-01')['BP02-L'],2)
+        with self.assertRaises(ValueError):
+            with self.conn: pilot_reserve(self.conn,self.request())
+        with self.conn: pilot_cancel(self.conn,r['reference'])
+        self.assertEqual(pilot_list(self.conn)[0]['status'],'cancelled')
+        with self.conn: pilot_reserve(self.conn,self.request(2))
+    def test_pilot_uses_current_prices(self):
+        self.conn.execute('CREATE TABLE product_prices (product_id TEXT PRIMARY KEY, sale INTEGER NOT NULL, rental INTEGER NOT NULL)')
+        update_prices(self.conn,'BP02-L',24900,9500)
+        self.conn.commit()
+        data=self.request();data['items'][0]['colour']='002'
+        with self.conn: r=pilot_reserve(self.conn,data)
+        self.assertEqual(r['subtotal'],11499)
 class OwnerAuthTests(unittest.TestCase):
     def test_disabled_without_credential(self):
         with patch.dict('os.environ',{'OWNER_DASHBOARD_TOKEN':''}):

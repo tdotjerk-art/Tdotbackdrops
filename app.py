@@ -71,6 +71,7 @@ def init_inventory(c):
     execute(c,'CREATE TABLE IF NOT EXISTS rental_inventory (product_id TEXT PRIMARY KEY, quantity INTEGER NOT NULL CHECK(quantity >= 0))')
     execute(c,'CREATE TABLE IF NOT EXISTS rental_allocations (reference TEXT NOT NULL, product_id TEXT NOT NULL, event_date TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity > 0), PRIMARY KEY(reference,product_id))')
     execute(c,'CREATE INDEX IF NOT EXISTS rental_allocations_day ON rental_allocations(product_id,event_date)')
+    execute(c,"CREATE TABLE IF NOT EXISTS rental_pilot (reference TEXT PRIMARY KEY, event_date TEXT NOT NULL, items TEXT NOT NULL, subtotal BIGINT NOT NULL, status TEXT NOT NULL CHECK(status IN ('active','cancelled')), created_at BIGINT NOT NULL)")
 def available_inventory(c,day):
     rows=execute(c,'SELECT i.product_id,i.quantity-COALESCE(SUM(a.quantity),0) FROM rental_inventory i LEFT JOIN rental_allocations a ON a.product_id=i.product_id AND a.event_date=? GROUP BY i.product_id,i.quantity',(day,)).fetchall()
     return {pid:max(0,int(qty)) for pid,qty in rows}
@@ -90,6 +91,32 @@ def allocate_rental(c,data):
         execute(c,'INSERT INTO rental_allocations VALUES (?,?,?,?)',(ref,item['id'],result['event_date'],item['qty']))
     return ref
 
+
+def pilot_reserve(c,data):
+    # Owner-only test records; never consume public inventory.
+    if not DB_URL: execute(c,'BEGIN IMMEDIATE')
+    result=quote(data,current_products(c))
+    if result['mode']!='rental': raise ValueError('Rental required')
+    items=sorted(result['items'],key=lambda item:item['id'])
+    for item in items:
+        sql='SELECT quantity FROM rental_inventory WHERE product_id=?'+(' FOR UPDATE' if DB_URL else '')
+        if execute(c,sql,(item['id'],)).fetchone() is None: raise ValueError('Stock not configured')
+    available=available_inventory(c,result['event_date'])
+    rows=execute(c,"SELECT items FROM rental_pilot WHERE event_date=? AND status='active'",(result['event_date'],)).fetchall()
+    for row in rows:
+        for item in json.loads(row[0]):
+            available[item['id']]=available.get(item['id'],0)-item['qty']
+    if any(available.get(item['id'],0)<item['qty'] for item in items): raise ValueError('Insufficient test availability')
+    ref='TEST-'+secrets.token_urlsafe(12)
+    execute(c,'INSERT INTO rental_pilot VALUES (?,?,?,?,?,?)',(ref,result['event_date'],json.dumps(items),result['subtotal'],'active',int(time.time())))
+    return {**result,'reference':ref,'status':'active','test_only':True}
+def pilot_cancel(c,ref):
+    if not isinstance(ref,str) or not ref.startswith('TEST-') or len(ref)>64: raise ValueError('Invalid test reference')
+    row=execute(c,"UPDATE rental_pilot SET status='cancelled' WHERE reference=? AND status='active' RETURNING reference",(ref,)).fetchone()
+    if not row: raise ValueError('Active test reservation not found')
+def pilot_list(c):
+    rows=execute(c,'SELECT reference,event_date,items,subtotal,status FROM rental_pilot ORDER BY created_at DESC LIMIT 100').fetchall()
+    return [{'reference':r[0],'event_date':r[1],'items':json.loads(r[2]),'subtotal':r[3],'status':r[4]} for r in rows]
 
 def owner_authorized(header):
     token=os.environ.get('OWNER_DASHBOARD_TOKEN','')
@@ -188,6 +215,12 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as c: email=accounts.session_customer(c,execute,self.customer_token())
                 return self.send(200,{'enabled':True,'email':email,'pilot':os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')=='pilot'})
             except Exception:return self.send(503,{'error':'Account service unavailable'})
+        if path=='/api/owner/pilot':
+            if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access denied'})
+            try:
+                with db() as c: rows=pilot_list(c)
+                return self.send(200,{'reservations':rows,'test_only':True})
+            except Exception: return self.send(503,{'error':'Test reservations unavailable'})
         if path=='/api/owner/overview':
             if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access unavailable or denied'})
             try:
@@ -235,6 +268,23 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path=urlsplit(self.path).path
         if path in ('/api/customer/register','/api/customer/login','/api/customer/logout','/api/customer/recover','/api/customer/verify','/api/customer/reset'):return self.customer_post(path)
+        if path in ('/api/owner/pilot/reserve','/api/owner/pilot/cancel'):
+            if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access denied'})
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=8192: raise ValueError('Invalid request')
+                data=json.loads(self.rfile.read(length))
+                if not isinstance(data,dict):raise ValueError('Invalid request')
+                with db() as c:
+                    if path.endswith('/reserve'): result=pilot_reserve(c,data)
+                    else:
+                        if set(data)!={'reference'}:raise ValueError('Invalid request')
+                        pilot_cancel(c,data['reference']);result={'status':'cancelled','test_only':True}
+                return self.send(200,result)
+            except (ValueError,TypeError):return self.send(400,{'error':'Invalid request, insufficient test availability, or reservation already cancelled'})
+            except Exception:return self.send(503,{'error':'Test reservation service unavailable'})
         if path=='/api/owner/email-test':
             if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access denied'})
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
