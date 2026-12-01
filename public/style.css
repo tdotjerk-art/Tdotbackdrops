@@ -64,3 +64,9 @@ button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visi
 .calendar-day:disabled{opacity:.4;cursor:not-allowed}
 .calendar-hint{font-size:13px;color:#625b51;margin:12px 0 0}
 @media(max-width:380px){.rental-calendar{padding:8px}.calendar-grid{gap:2px}.calendar-controls button{padding:5px;font-size:12px}.calendar-controls strong{font-size:14px}.calendar-day{padding:2px}}
+
+/* Persistent quote confirmation: distinct from the gold action button. */
+button.quote-added:disabled{background:#21483f;color:#fff;border-color:#21483f;opacity:1;cursor:default;box-shadow:none}
+.quote-add{white-space:normal;max-width:100%}
+.size-option{padding:12px;border-bottom:1px solid #ded5c7}
+.size-option:last-child{border-bottom:0}
