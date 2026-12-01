@@ -254,3 +254,10 @@ class QuoteEmailTests(unittest.TestCase):
                 self.assertIn('308.99',payload['textContent'])
                 self.assertIn('Quotation confirmation',payload['htmlContent'])
                 with self.assertRaises(ValueError):accounts.send_quote_test_email(r,'other@example.com')
+
+class QuotePDFTests(unittest.TestCase):
+    def test_pdf_bytes(self):
+        from quote_pdf import render_quote_pdf
+        content=render_quote_pdf({'reference':'TEST-pdf','mode':'sale','event_date':None,'subtotal':30899,'items':[{'name':'Classic arch — Large','qty':1,'unit':30899,'colour_name':'Matte Black'}]})
+        self.assertTrue(content.startswith(b'%PDF-'))
+        self.assertGreater(len(content),1000)

@@ -1,0 +1,22 @@
+from io import BytesIO
+from html import escape
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import letter
+
+def render_quote_pdf(q):
+    out=BytesIO()
+    doc=SimpleDocTemplate(out,pagesize=letter,rightMargin=42,leftMargin=42,topMargin=42,bottomMargin=42,title='T Dot Backdrops — Test quotation')
+    styles=getSampleStyleSheet()
+    styles['Title'].textColor=colors.HexColor('#21483f')
+    p=lambda s:Paragraph(escape(str(s)),styles['BodyText'])
+    story=[Paragraph('T DOT BACKDROPS',styles['Title']),p('TEST QUOTATION — not a booking or paid order'),Spacer(1,14),p('Reference: '+q['reference']),p('Type: '+q['mode']),p('Event date: '+(q['event_date'] or 'Not selected')),Spacer(1,16)]
+    rows=[[p('Equipment / colour'),p('Qty'),p('Unit CAD'),p('Total CAD')]]
+    for i in q['items']:
+        rows.append([p(i['name']+' / '+i['colour_name']),p(i['qty']),p(format(i['unit']/100,'.2f')),p(format(i['qty']*i['unit']/100,'.2f'))])
+    t=Table(rows,colWidths=[258,48,100,122],repeatRows=1)
+    t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#dce8e1')),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),9),('TOPPADDING',(0,0),(-1,-1),9),('LINEBELOW',(0,0),(-1,-1),0.5,colors.HexColor('#dddddd'))]))
+    story.extend([t,Spacer(1,18),Paragraph('Estimated subtotal: CAD $'+format(q['subtotal']/100,',.2f'),styles['Heading2']),p('Before tax. Delivery and pickup arrangements require separate confirmation.'),p('Prices and availability are subject to review. No payment or inventory reservation made.')])
+    doc.build(story)
+    return out.getvalue()

@@ -41,6 +41,7 @@ def init():
         execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
         init_inventory(c)
         accounts.init_accounts(c,execute)
+        execute(c,'CREATE TABLE IF NOT EXISTS pilot_quote_uses (quote_reference TEXT PRIMARY KEY REFERENCES test_quotes(id), reservation_reference TEXT NOT NULL REFERENCES rental_pilot(reference))')
         execute(c,'CREATE TABLE IF NOT EXISTS customer_quote_links (reference TEXT PRIMARY KEY REFERENCES test_quotes(id), customer_id TEXT NOT NULL REFERENCES customers(id))')
         execute(c,'CREATE TABLE IF NOT EXISTS customer_pilot_links (reference TEXT PRIMARY KEY REFERENCES rental_pilot(reference), customer_id TEXT NOT NULL REFERENCES customers(id))')
         execute(c,'CREATE TABLE IF NOT EXISTS pilot_cancel_requests (reference TEXT PRIMARY KEY REFERENCES rental_pilot(reference), created_at BIGINT NOT NULL)')
@@ -229,6 +230,18 @@ class Handler(BaseHTTPRequestHandler):
         finally:AUTH_WORK.release()
     def do_GET(self):
         path=urlsplit(self.path).path
+        if path=='/api/customer/quote-pdf':
+            try:
+                ref=parse_qs(urlsplit(self.path).query).get('reference',[''])[0]
+                if not 1<=len(ref)<=64:return self.send(400,{'error':'Invalid reference'})
+                with db() as c:
+                    uid=self.pilot_customer_id(c)
+                    if not uid:return self.send(401,{'error':'Sign in required'})
+                    row=execute(c,'SELECT q.id,q.mode,q.items,q.total,q.event_date FROM test_quotes q JOIN customer_quote_links l ON q.id=l.reference WHERE q.id=? AND l.customer_id=?',(ref,uid)).fetchone()
+                if not row:return self.send(404,{'error':'Quotation not found'})
+                from quote_pdf import render_quote_pdf
+                return self.send(200,render_quote_pdf({'reference':row[0],'mode':row[1],'items':json.loads(row[2]),'subtotal':row[3],'event_date':row[4]}),'application/pdf')
+            except Exception:return self.send(503,{'error':'PDF unavailable'})
         if path=='/api/customer/history':
             try:
                 with db() as c:
@@ -299,6 +312,28 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path=urlsplit(self.path).path
         if path in ('/api/customer/register','/api/customer/login','/api/customer/logout','/api/customer/recover','/api/customer/verify','/api/customer/reset'):return self.customer_post(path)
+        if path=='/api/customer/pilot-reserve':
+            if os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')!='pilot':return self.send(403,{'error':'Private test only'})
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=512:raise ValueError('Invalid request')
+                data=json.loads(self.rfile.read(length))
+                if not isinstance(data,dict) or set(data)!={'reference'} or not isinstance(data['reference'],str):raise ValueError('Invalid request')
+                with db() as c:
+                    uid=self.pilot_customer_id(c)
+                    if not uid:return self.send(401,{'error':'Sign in required'})
+                    row=execute(c,'SELECT q.mode,q.items,q.event_date FROM test_quotes q JOIN customer_quote_links l ON l.reference=q.id WHERE q.id=? AND l.customer_id=?',(data['reference'],uid)).fetchone()
+                    if not row or row[0]!='rental':raise ValueError('Rental quotation required')
+                    result=pilot_reserve(c,{'mode':'rental','event_date':row[2],'items':[{'id':i['id'],'qty':i['qty'],'colour':i['colour']} for i in json.loads(row[1])]})
+                    execute(c,'INSERT INTO customer_pilot_links VALUES (?,?)',(result['reference'],uid))
+                    execute(c,'INSERT INTO pilot_quote_uses VALUES (?,?)',(data['reference'],result['reference']))
+                try:accounts.send_reservation_test_email(result);result['email_status']='accepted'
+                except Exception:result['email_status']='failed'
+                return self.send(201,result)
+            except (ValueError,TypeError):return self.send(400,{'error':'Invalid rental quote or insufficient test availability'})
+            except Exception:return self.send(409,{'error':'Test reservation could not be created; check your history before retrying'})
         if path=='/api/customer/cancellation-request':
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
             if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
