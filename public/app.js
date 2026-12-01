@@ -227,3 +227,16 @@ function restoreReorder(){
 
 function syncFulfilment(){const method=el('fulfilment').value;el('postalWrap').hidden=method!=='delivery';el('fulfilmentNote').textContent=method==='pickup'?'Pickup selected. Location and time require confirmation.':method==='delivery'?'Delivery requested. Fee and service area require confirmation; not included in subtotal.':'Delivery charges are not included.';}
 el('fulfilment').addEventListener('change',syncFulfilment);syncFulfilment();
+
+let commercialKey=null,commercialSignature=null;
+el('commercial-form').onsubmit=async e=>{
+ e.preventDefault();const f=e.currentTarget,b=el('request-button'),out=el('request-status');if(b.disabled)return;
+ if(!cart.size){out.textContent='Add equipment to your quote first.';return}
+ const quotation={mode:el('mode').value,event_date:el('date').value||null,fulfilment:el('fulfilment').value,postal_code:el('deliveryPostal').value,items:Array.from(cart,([id,qty])=>({id,qty,colour:chosenColours.get(id)||'001'}))};
+ const data={name:f.elements.name.value,email:f.elements.email.value,consent:f.elements.consent.checked,quotation};
+ const signature=JSON.stringify(data);if(signature!==commercialSignature){commercialKey=crypto.randomUUID();commercialSignature=signature}data.request_key=commercialKey;
+ b.disabled=true;out.textContent='Sending your quotation request…';
+ try{const r=await fetch('/api/quote-request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const d=await r.json();if(!r.ok)throw Error(d.error);out.textContent=d.status==='already_received'?'This request was already received. Please do not submit it again.':'Request received — '+d.reference+' · '+money(d.subtotal)+' estimated subtotal. We will contact you to confirm details. No payment or reservation has been made.';b.textContent='✓ Request received';b.classList.add('quote-added');}
+ catch(err){out.textContent=err.message||'Unable to send. Please try again.';b.disabled=false}
+};
+el('commercial-form').addEventListener('input',()=>{const b=el('request-button');b.disabled=false;b.textContent='Send quotation request';b.classList.remove('quote-added')});

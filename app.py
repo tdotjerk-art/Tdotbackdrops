@@ -41,6 +41,7 @@ def init():
         execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
         init_inventory(c)
         accounts.init_accounts(c,execute)
+        execute(c,"CREATE TABLE IF NOT EXISTS commercial_requests (reference TEXT PRIMARY KEY, request_key TEXT UNIQUE NOT NULL, created_at BIGINT NOT NULL, contact_name TEXT NOT NULL, email TEXT NOT NULL, quotation TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('new','contacted','closed')), notice_status TEXT NOT NULL DEFAULT 'pending')")
         execute(c,'CREATE TABLE IF NOT EXISTS quote_fulfilment (reference TEXT PRIMARY KEY REFERENCES test_quotes(id), method TEXT NOT NULL, postal_code TEXT)')
         execute(c,'CREATE TABLE IF NOT EXISTS pilot_quote_uses (quote_reference TEXT PRIMARY KEY REFERENCES test_quotes(id), reservation_reference TEXT NOT NULL REFERENCES rental_pilot(reference))')
         execute(c,'CREATE TABLE IF NOT EXISTS customer_quote_links (reference TEXT PRIMARY KEY REFERENCES test_quotes(id), customer_id TEXT NOT NULL REFERENCES customers(id))')
@@ -161,6 +162,23 @@ def request_pilot_cancellation(c,uid,ref):
     row=execute(c,"SELECT p.reference FROM rental_pilot p JOIN customer_pilot_links l ON p.reference=l.reference WHERE p.reference=? AND l.customer_id=? AND p.status='active'",(ref,uid)).fetchone()
     if not row:raise ValueError('Active reservation not found')
     execute(c,'INSERT INTO pilot_cancel_requests VALUES (?,?) ON CONFLICT(reference) DO NOTHING',(ref,int(time.time())))
+def commercial_request(c,data):
+    if not isinstance(data,dict) or set(data)!={'name','email','consent','request_key','quotation'}:raise ValueError('Invalid request')
+    name=data['name'];key=data['request_key']
+    if not isinstance(name,str) or not 1<=len(name.strip())<=100 or any(ord(ch)<32 for ch in name):raise ValueError('Enter your name')
+    if data['consent'] is not True:raise ValueError('Consent required')
+    if not isinstance(key,str) or not re.fullmatch(r'[a-zA-Z0-9-]{20,80}',key):raise ValueError('Invalid request key')
+    email=accounts.normalize_email(data['email'])
+    q=quote(data['quotation'],current_products(c))
+    ref='Q-'+secrets.token_urlsafe(15)
+    row=execute(c,"INSERT INTO commercial_requests(reference,request_key,created_at,contact_name,email,quotation,status) VALUES (?,?,?,?,?,?,'new') ON CONFLICT(request_key) DO NOTHING RETURNING reference",(ref,key,int(time.time()),name.strip(),email,json.dumps(q))).fetchone()
+    if not row:
+        # Never reveal stored contact data or quotations on a duplicate token.
+        return {'duplicate':True,'status':'already_received'}
+    return {'reference':ref,'name':name.strip(),'email':email,'quotation':q,'status':'new','duplicate':False}
+def commercial_list(c):
+    rows=execute(c,'SELECT reference,created_at,contact_name,email,quotation,status,notice_status FROM commercial_requests ORDER BY created_at DESC LIMIT 100').fetchall()
+    return [{'reference':r[0],'created_at':r[1],'name':r[2],'email':r[3],'quotation':json.loads(r[4]),'status':r[5],'notice_status':r[6]} for r in rows]
 def owner_authorized(header):
     token=os.environ.get('OWNER_DASHBOARD_TOKEN','')
     return len(token)>=32 and isinstance(header,str) and secrets.compare_digest(header.encode(),('Bearer '+token).encode())
@@ -285,6 +303,12 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as c: email=accounts.session_customer(c,execute,self.customer_token())
                 return self.send(200,{'enabled':True,'email':email,'pilot':os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')=='pilot'})
             except Exception:return self.send(503,{'error':'Account service unavailable'})
+        if path=='/api/owner/requests':
+            if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            try:
+                with db() as c: rows=commercial_list(c)
+                return self.send(200,{'requests':rows})
+            except Exception:return self.send(503,{'error':'Requests unavailable'})
         if path=='/api/owner/pilot':
             if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access denied'})
             try:
@@ -341,6 +365,41 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path=urlsplit(self.path).path
         if path in ('/api/customer/register','/api/customer/login','/api/customer/logout','/api/customer/recover','/api/customer/verify','/api/customer/reset'):return self.customer_post(path)
+        if path in ('/api/quote-request','/api/owner/request-status'):
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            if path=='/api/owner/request-status' and not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            if path=='/api/quote-request':
+                with MUTEX:
+                    now=time.monotonic()
+                    for k in list(RATE):
+                        RATE[k]=[t for t in RATE[k] if now-t<60]
+                        if not RATE[k]:del RATE[k]
+                    key='commercial:'+self.client_address[0]
+                    if len(RATE.get(key,[]))>=3 or len(RATE.get('commercial-global',[]))>=15:return self.send(429,{'error':'Please try again later'})
+                    RATE[key].append(now);RATE['commercial-global'].append(now)
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=10000:raise ValueError('Invalid request')
+                data=json.loads(self.rfile.read(length))
+                if path=='/api/owner/request-status':
+                    if not isinstance(data,dict) or set(data)!={'reference','status'} or data['status'] not in ('new','contacted','closed') or not isinstance(data['reference'],str):raise ValueError('Invalid status')
+                    with db() as c:
+                        row=execute(c,'UPDATE commercial_requests SET status=? WHERE reference=? RETURNING reference',(data['status'],data['reference'])).fetchone()
+                        if not row:raise ValueError('Request not found')
+                    return self.send(200,{'ok':True})
+                with db() as c: result=commercial_request(c,data)
+                if result['duplicate']:return self.send(200,{'status':'already_received'})
+                # Notify business only; do not turn the public form into an arbitrary-recipient email relay.
+                notice='failed'
+                try:accounts.send_commercial_notice(result);notice='accepted'
+                except Exception:pass
+                try:
+                    with db() as c:execute(c,'UPDATE commercial_requests SET notice_status=? WHERE reference=?',(notice,result['reference']))
+                except Exception:pass
+                return self.send(201,{'reference':result['reference'],'status':'received','subtotal':result['quotation']['subtotal']})
+            except (ValueError,TypeError,KeyError,OverflowError):return self.send(400,{'error':'Check your name, email, equipment, event date, delivery details and consent.'})
+            except Exception:return self.send(503,{'error':'Request service unavailable. Please contact tdotbackdrops@gmail.com.'})
         if path=='/api/customer/pilot-reserve':
             if os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')!='pilot':return self.send(403,{'error':'Private test only'})
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})

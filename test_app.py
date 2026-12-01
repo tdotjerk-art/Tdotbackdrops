@@ -296,3 +296,18 @@ class SavedQuoteFlowTests(unittest.TestCase):
                 app.request_pilot_cancellation(c,'a',r['reference'])
             with app.db() as c:app.pilot_cancel(c,r['reference'])
             with app.db() as c:self.assertEqual(app.customer_history(c,'a')['reservations'][0]['status'],'cancelled')
+
+class CommercialRequestTests(unittest.TestCase):
+    def test_request_and_duplicate(self):
+        import app,tempfile,os
+        with tempfile.TemporaryDirectory() as folder,patch('app.DB_URL',''),patch('app.SQLITE_PATH',os.path.join(folder,'test.sqlite')):
+            app.init()
+            data={'name':'Test Customer','email':'test@example.com','consent':True,'request_key':'test-request-key-123456789','quotation':{'mode':'sale','items':[{'id':'BP02-L','qty':1,'colour':'002'}]}}
+            with app.db() as c:r=app.commercial_request(c,data)
+            self.assertEqual(r['quotation']['subtotal'],30899)
+            with app.db() as c:
+                self.assertTrue(app.commercial_request(c,data)['duplicate'])
+                self.assertEqual(len(app.commercial_list(c)),1)
+            data['consent']=False
+            with self.assertRaises(ValueError):
+                with app.db() as c:app.commercial_request(c,data)
