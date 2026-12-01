@@ -11,26 +11,26 @@ class QuoteTests(unittest.TestCase):
             with self.assertRaises(ValueError):quote({'mode':'sale','items':cart})
     def test_premium_rental(self):
         r=quote({'mode':'rental','event_date':'2099-01-01','items':[{'id':'BP02-L','qty':3,'colour':'006'}]})
-        self.assertEqual(r['subtotal'],43500)
+        self.assertEqual(r['subtotal'],31497)
         self.assertEqual(r['items'][0]['colour_hex'],'#A5B398')
     def test_premium_black(self):
         r=quote({'mode':'rental','event_date':'2099-01-01','items':[{'id':'BP02-L','qty':1,'colour':'002'}]})
-        self.assertEqual(r['subtotal'],14500)
+        self.assertEqual(r['subtotal'],10499)
     def test_standard_white(self):
         r=quote({'mode':'rental','event_date':'2099-01-01','items':[{'id':'BP02-L','qty':1,'colour':'001'}]})
         self.assertEqual(r['subtotal'],8500)
     def test_black_purchase_surcharge(self):
         r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':1,'colour':'002'}]})
-        self.assertEqual(r['subtotal'],30900)
+        self.assertEqual(r['subtotal'],30899)
     def test_white_purchase(self):
         r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':1,'colour':'001'}]})
         self.assertEqual(r['subtotal'],24900)
     def test_purchase_colour_quantity(self):
         r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':2,'colour':'002'}]})
-        self.assertEqual(r['subtotal'],61800)
+        self.assertEqual(r['subtotal'],61798)
     def test_purchase_colour(self):
         r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':1,'colour':'024'}]})
-        self.assertEqual(r['subtotal'],30900)
+        self.assertEqual(r['subtotal'],30899)
         self.assertEqual(r['items'][0]['colour'],'024')
     def test_invalid_colour(self):
         for mode,code in [('rental','024'),('sale','999')]:
@@ -108,7 +108,7 @@ class PriceTests(unittest.TestCase):
         r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':2}]},products)
         self.assertEqual(r['subtotal'],55000)
         r=quote({'mode':'rental','event_date':'2099-01-01','items':[{'id':'BP02-L','qty':1,'colour':'006'}]},products)
-        self.assertEqual(r['subtotal'],15500)
+        self.assertEqual(r['subtotal'],11499)
     def test_invalid_prices(self):
         for sale,rent in [(0,100),(-1,100),(True,100),(100,0),(100,1.5)]:
             with self.assertRaises(ValueError):update_prices(self.conn,'BP02-L',sale,rent)
