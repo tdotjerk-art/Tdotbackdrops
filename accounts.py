@@ -1,4 +1,5 @@
 import hashlib, hmac, secrets, re, time, os, json
+from html import escape
 from urllib.request import Request, urlopen
 from datetime import datetime, timezone
 def init_accounts(c,execute):
@@ -102,11 +103,16 @@ def reservation_email_text(reservation):
     lines.extend(['Rental subtotal: CAD $'+format(reservation['subtotal']/100,'.2f')+' before tax','Pickup or delivery: not arranged; requires separate confirmation.','Cancellation: owner dashboard test controls only.','Contact: '+normalize_email(os.environ['BREVO_SENDER_EMAIL']),'This is a private test; no real booking, payment or customer notification was made.'])
     return '[TEST] T Dot Backdrops — '+title, '\n'.join(lines)
 
+def reservation_email_html(reservation):
+    subject,body=reservation_email_text(reservation)
+    rows=''.join('<tr><td style="padding:10px;border-bottom:1px solid #ddd">'+escape(line)+'</td></tr>' for line in body.splitlines()[2:-1])
+    return '<html><body style="margin:0;background:#f4f1eb;font-family:Arial,sans-serif;color:#272727"><table role="presentation" width="100%" cellpadding="18"><tr><td align="center"><table role="presentation" width="100%" style="max-width:600px;background:white"><tr><td style="background:#21483f;color:white;padding:24px;font-size:23px;font-weight:bold">T DOT BACKDROPS</td></tr><tr><td style="padding:22px"><h2>'+escape(subject)+'</h2><table width="100%" style="border-collapse:collapse">'+rows+'</table><p style="background:#eee;padding:12px">'+escape(body.splitlines()[-1])+'</p></td></tr></table></td></tr></table></body></html>'
+
 def send_reservation_test_email(reservation):
     if not email_configured():raise RuntimeError('Email not configured')
     sender=normalize_email(os.environ['BREVO_SENDER_EMAIL'])
     subject,body=reservation_email_text(reservation)
-    payload={'sender':{'name':'T Dot Backdrops','email':sender},'to':[{'email':sender}],'subject':subject,'textContent':body}
+    payload={'sender':{'name':'T Dot Backdrops','email':sender},'to':[{'email':sender}],'subject':subject,'textContent':body,'htmlContent':reservation_email_html(reservation)}
     req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
     with urlopen(req,timeout=10) as response:
         if response.status!=201:raise RuntimeError('Email delivery request failed')

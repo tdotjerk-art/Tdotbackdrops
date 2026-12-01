@@ -41,6 +41,9 @@ def init():
         execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
         init_inventory(c)
         accounts.init_accounts(c,execute)
+        execute(c,'CREATE TABLE IF NOT EXISTS customer_quote_links (reference TEXT PRIMARY KEY REFERENCES test_quotes(id), customer_id TEXT NOT NULL REFERENCES customers(id))')
+        execute(c,'CREATE TABLE IF NOT EXISTS customer_pilot_links (reference TEXT PRIMARY KEY REFERENCES rental_pilot(reference), customer_id TEXT NOT NULL REFERENCES customers(id))')
+        execute(c,'CREATE TABLE IF NOT EXISTS pilot_cancel_requests (reference TEXT PRIMARY KEY REFERENCES rental_pilot(reference), created_at BIGINT NOT NULL)')
         execute(c,'CREATE TABLE IF NOT EXISTS product_prices (product_id TEXT PRIMARY KEY, sale INTEGER NOT NULL CHECK(sale > 0), rental INTEGER NOT NULL CHECK(rental > 0))')
 def current_products(c):
     prices={pid:(sale,rental) for pid,sale,rental in execute(c,'SELECT product_id,sale,rental FROM product_prices').fetchall()}
@@ -120,6 +123,15 @@ def pilot_list(c):
     rows=execute(c,'SELECT reference,event_date,items,subtotal,status FROM rental_pilot ORDER BY created_at DESC LIMIT 100').fetchall()
     return [{'reference':r[0],'event_date':r[1],'items':json.loads(r[2]),'subtotal':r[3],'status':r[4]} for r in rows]
 
+def customer_history(c,uid):
+    quotes=execute(c,'SELECT q.id,q.mode,q.items,q.total,q.event_date FROM test_quotes q JOIN customer_quote_links l ON q.id=l.reference WHERE l.customer_id=? ORDER BY q.created_at DESC LIMIT 100',(uid,)).fetchall()
+    reservations=execute(c,'SELECT p.reference,p.event_date,p.items,p.subtotal,p.status,CASE WHEN x.reference IS NULL THEN 0 ELSE 1 END FROM rental_pilot p JOIN customer_pilot_links l ON p.reference=l.reference LEFT JOIN pilot_cancel_requests x ON p.reference=x.reference WHERE l.customer_id=? ORDER BY p.created_at DESC LIMIT 100',(uid,)).fetchall()
+    return {'quotes':[{'reference':r[0],'mode':r[1],'items':json.loads(r[2]),'subtotal':r[3],'event_date':r[4]} for r in quotes],'reservations':[{'reference':r[0],'event_date':r[1],'items':json.loads(r[2]),'subtotal':r[3],'status':r[4],'cancellation_requested':bool(r[5])} for r in reservations],'test_only':True}
+def request_pilot_cancellation(c,uid,ref):
+    if not isinstance(ref,str) or len(ref)>64:raise ValueError('Invalid reference')
+    row=execute(c,"SELECT p.reference FROM rental_pilot p JOIN customer_pilot_links l ON p.reference=l.reference WHERE p.reference=? AND l.customer_id=? AND p.status='active'",(ref,uid)).fetchone()
+    if not row:raise ValueError('Active reservation not found')
+    execute(c,'INSERT INTO pilot_cancel_requests VALUES (?,?) ON CONFLICT(reference) DO NOTHING',(ref,int(time.time())))
 def owner_authorized(header):
     token=os.environ.get('OWNER_DASHBOARD_TOKEN','')
     return len(token)>=32 and isinstance(header,str) and secrets.compare_digest(header.encode(),('Bearer '+token).encode())
@@ -163,6 +175,12 @@ class Handler(BaseHTTPRequestHandler):
             jar=SimpleCookie(self.headers.get('Cookie',''))
             return jar['__Host-tdot_session'].value if '__Host-tdot_session' in jar else None
         except Exception:return None
+    def pilot_customer_id(self,c):
+        if not accounts_enabled():return None
+        email=accounts.session_customer(c,execute,self.customer_token())
+        if not email or not pilot_email_allowed(email):return None
+        row=execute(c,'SELECT id FROM customers WHERE email=?',(email,)).fetchone()
+        return row[0] if row else None
     def customer_post(self,path):
         if not accounts_enabled():return self.send(503,{'error':'Customer accounts are not enabled yet'})
         if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
@@ -211,6 +229,14 @@ class Handler(BaseHTTPRequestHandler):
         finally:AUTH_WORK.release()
     def do_GET(self):
         path=urlsplit(self.path).path
+        if path=='/api/customer/history':
+            try:
+                with db() as c:
+                    uid=self.pilot_customer_id(c)
+                    if not uid:return self.send(401,{'error':'Sign in to your private test account'})
+                    result=customer_history(c,uid)
+                return self.send(200,result)
+            except Exception:return self.send(503,{'error':'History unavailable'})
         if path=='/api/customer/session':
             if not accounts_enabled():return self.send(200,{'enabled':False,'email':None})
             try:
@@ -220,7 +246,10 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/owner/pilot':
             if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access denied'})
             try:
-                with db() as c: rows=pilot_list(c)
+                with db() as c:
+                    rows=pilot_list(c)
+                    requests={r[0] for r in execute(c,'SELECT reference FROM pilot_cancel_requests').fetchall()}
+                    for row in rows:row['cancellation_requested']=row['reference'] in requests
                 return self.send(200,{'reservations':rows,'test_only':True})
             except Exception: return self.send(503,{'error':'Test reservations unavailable'})
         if path=='/api/owner/overview':
@@ -270,6 +299,21 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path=urlsplit(self.path).path
         if path in ('/api/customer/register','/api/customer/login','/api/customer/logout','/api/customer/recover','/api/customer/verify','/api/customer/reset'):return self.customer_post(path)
+        if path=='/api/customer/cancellation-request':
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=512:raise ValueError('Invalid request')
+                data=json.loads(self.rfile.read(length))
+                if not isinstance(data,dict) or set(data)!={'reference'}:raise ValueError('Invalid request')
+                with db() as c:
+                    uid=self.pilot_customer_id(c)
+                    if not uid:return self.send(401,{'error':'Sign in required'})
+                    request_pilot_cancellation(c,uid,data['reference'])
+                return self.send(200,{'ok':True,'test_only':True})
+            except (ValueError,TypeError):return self.send(400,{'error':'Active test reservation not found'})
+            except Exception:return self.send(503,{'error':'Cancellation request unavailable'})
         if path in ('/api/owner/pilot/reserve','/api/owner/pilot/cancel'):
             if not owner_authorized(self.headers.get('Authorization')): return self.send(403,{'error':'Owner access denied'})
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
@@ -280,7 +324,15 @@ class Handler(BaseHTTPRequestHandler):
                 data=json.loads(self.rfile.read(length))
                 if not isinstance(data,dict):raise ValueError('Invalid request')
                 with db() as c:
-                    if path.endswith('/reserve'): result=pilot_reserve(c,data)
+                    if path.endswith('/reserve'):
+                        link=data.pop('link_test_account',False)
+                        if type(link) is not bool:raise ValueError('Invalid link')
+                        result=pilot_reserve(c,data)
+                        if link:
+                            email=accounts.normalize_email(os.environ.get('BREVO_SENDER_EMAIL',''))
+                            row=execute(c,'SELECT customers.id FROM customers JOIN customer_verified ON customers.id=customer_verified.customer_id WHERE email=?',(email,)).fetchone()
+                            if not row or not pilot_email_allowed(email):raise ValueError('Verified test account not found')
+                            execute(c,'INSERT INTO customer_pilot_links VALUES (?,?)',(result['reference'],row[0]))
                     else:
                         if set(data)!={'reference'}:raise ValueError('Invalid request')
                         result=pilot_cancel(c,data['reference'])
@@ -346,7 +398,10 @@ class Handler(BaseHTTPRequestHandler):
         except Exception: return self.send(503,{'error':'Pricing unavailable'})
         try:
             ref=secrets.token_urlsafe(18)
-            with db() as c: execute(c,'INSERT INTO test_quotes VALUES (?,?,?,?,?,?)',(ref,str(time.time()),result['mode'],json.dumps(result['items']),result['subtotal'],result['event_date']))
+            with db() as c:
+                execute(c,'INSERT INTO test_quotes VALUES (?,?,?,?,?,?)',(ref,str(time.time()),result['mode'],json.dumps(result['items']),result['subtotal'],result['event_date']))
+                uid=self.pilot_customer_id(c)
+                if uid:execute(c,'INSERT INTO customer_quote_links VALUES (?,?)',(ref,uid))
         except Exception: return self.send(503,{'error':'Database unavailable; quote not saved'})
         return self.send(201,{**result,'reference':ref,'status':'test_quote_not_a_booking'})
 if __name__=='__main__':

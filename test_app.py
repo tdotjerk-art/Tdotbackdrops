@@ -223,3 +223,19 @@ class ReservationEmailTests(unittest.TestCase):
                 r['status']='cancelled'
                 accounts.send_reservation_test_email(r)
                 self.assertIn('Cancellation',json.loads(send.call_args.args[0].data)['subject'])
+
+class CustomerHistoryTests(unittest.TestCase):
+    def test_history_isolation_and_cancellation(self):
+        import app
+        c=sqlite3.connect(':memory:')
+        self.addCleanup(c.close)
+        with patch('app.DB_URL',''):
+            c.executescript("CREATE TABLE test_quotes(id TEXT,mode TEXT,items TEXT,total INTEGER,event_date TEXT,created_at TEXT);CREATE TABLE customer_quote_links(reference TEXT,customer_id TEXT);CREATE TABLE customer_pilot_links(reference TEXT,customer_id TEXT);CREATE TABLE pilot_cancel_requests(reference TEXT PRIMARY KEY,created_at INTEGER);")
+            init_inventory(c)
+            c.execute("INSERT INTO rental_pilot VALUES ('TEST-x','2099-01-01','[]',4500,'active',1)")
+            c.execute("INSERT INTO customer_pilot_links VALUES ('TEST-x','a')")
+            self.assertEqual(len(app.customer_history(c,'a')['reservations']),1)
+            self.assertEqual(app.customer_history(c,'b')['reservations'],[])
+            with self.assertRaises(ValueError):app.request_pilot_cancellation(c,'b','TEST-x')
+            app.request_pilot_cancellation(c,'a','TEST-x')
+            self.assertTrue(app.customer_history(c,'a')['reservations'][0]['cancellation_requested'])
