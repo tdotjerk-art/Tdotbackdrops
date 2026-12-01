@@ -17,6 +17,6 @@ def render_quote_pdf(q):
         rows.append([p(i['name']+' / '+i['colour_name']),p(i['qty']),p(format(i['unit']/100,'.2f')),p(format(i['qty']*i['unit']/100,'.2f'))])
     t=Table(rows,colWidths=[258,48,100,122],repeatRows=1)
     t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#dce8e1')),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),9),('TOPPADDING',(0,0),(-1,-1),9),('LINEBELOW',(0,0),(-1,-1),0.5,colors.HexColor('#dddddd'))]))
-    story.extend([t,Spacer(1,18),Paragraph('Estimated subtotal: CAD $'+format(q['subtotal']/100,',.2f'),styles['Heading2']),p('Before tax. Delivery and pickup arrangements require separate confirmation.'),p('Prices and availability are subject to review. No payment or inventory reservation made.')])
+    story.extend([t,Spacer(1,18),Paragraph('Estimated subtotal: CAD $'+format(q['subtotal']/100,',.2f'),styles['Heading2']),p('Before tax. Fulfilment: '+q.get('fulfilment',{}).get('method','undecided')+((' to '+q['fulfilment']['postal_code']) if q.get('fulfilment',{}).get('postal_code') else '')+'. Delivery fees and arrangements require separate confirmation.'),p('Prices and availability are subject to review. No payment or inventory reservation made.')])
     doc.build(story)
     return out.getvalue()

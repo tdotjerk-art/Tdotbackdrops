@@ -1,5 +1,5 @@
 """Test storefront: no payments, bookings or personal information."""
-import json, os, sqlite3, secrets, time
+import json, os, sqlite3, secrets, time, re
 import accounts
 from http.cookies import SimpleCookie
 from threading import BoundedSemaphore
@@ -41,6 +41,7 @@ def init():
         execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
         init_inventory(c)
         accounts.init_accounts(c,execute)
+        execute(c,'CREATE TABLE IF NOT EXISTS quote_fulfilment (reference TEXT PRIMARY KEY REFERENCES test_quotes(id), method TEXT NOT NULL, postal_code TEXT)')
         execute(c,'CREATE TABLE IF NOT EXISTS pilot_quote_uses (quote_reference TEXT PRIMARY KEY REFERENCES test_quotes(id), reservation_reference TEXT NOT NULL REFERENCES rental_pilot(reference))')
         execute(c,'CREATE TABLE IF NOT EXISTS customer_quote_links (reference TEXT PRIMARY KEY REFERENCES test_quotes(id), customer_id TEXT NOT NULL REFERENCES customers(id))')
         execute(c,'CREATE TABLE IF NOT EXISTS customer_pilot_links (reference TEXT PRIMARY KEY REFERENCES rental_pilot(reference), customer_id TEXT NOT NULL REFERENCES customers(id))')
@@ -52,9 +53,21 @@ def current_products(c):
 def update_prices(c,pid,sale,rental):
     if not isinstance(pid,str) or pid not in BY_ID or any(type(v) is not int or not 1<=v<=100000000 for v in (sale,rental)): raise ValueError('Invalid price')
     execute(c,'INSERT INTO product_prices(product_id,sale,rental) VALUES (?,?,?) ON CONFLICT(product_id) DO UPDATE SET sale=excluded.sale,rental=excluded.rental',(pid,sale,rental))
+def fulfilment(data):
+    method=data.get('fulfilment','undecided')
+    if method not in ('pickup','delivery','undecided'):raise ValueError('Invalid pickup or delivery option')
+    postal=data.get('postal_code','')
+    if not isinstance(postal,str):raise ValueError('Invalid postal code')
+    postal=postal.upper().replace(' ','')
+    if method=='delivery':
+        if not re.fullmatch(r'[ABCEGHJ-NPRSTVXY][0-9][ABCEGHJ-NPRSTV-Z][0-9][ABCEGHJ-NPRSTV-Z][0-9]',postal):raise ValueError('Valid Canadian postal code required for delivery')
+        postal=postal[:3]+' '+postal[3:]
+    else:postal=None
+    return {'method':method,'postal_code':postal,'delivery_fee':None if method!='pickup' else 0}
+
 def quote(data,price_products=None):
     price_map=BY_ID if price_products is None else {p['id']:p for p in price_products}
-    if not isinstance(data,dict) or set(data)-{'mode','items','event_date'}: raise ValueError('Invalid request')
+    if not isinstance(data,dict) or set(data)-{'mode','items','event_date','fulfilment','postal_code'}: raise ValueError('Invalid request')
     mode=data.get('mode'); items=data.get('items'); day=data.get('event_date')
     if mode not in ('sale','rental') or not isinstance(items,list) or not 1<=len(items)<=20: raise ValueError('Invalid mode or cart')
     if mode=='rental':
@@ -69,7 +82,7 @@ def quote(data,price_products=None):
         if not isinstance(code,str) or code not in COLOUR_BY_CODE or (mode=='rental' and code not in ('001','002','003','004','005','006')): raise ValueError('Invalid colour')
         unit=p[mode]+((1999 if mode=='rental' else 5999) if code != '001' else 0); total+=unit*q
         clean.append({'id':pid,'qty':q,'unit':unit,'name':p['name'],'colour':code,'colour_name':COLOUR_BY_CODE[code][1],'colour_hex':COLOUR_BY_CODE[code][2]})
-    return {'mode':mode,'items':clean,'subtotal':total,'event_date':day,'currency':'CAD','test_only':True,'payments_enabled':False}
+    return {'mode':mode,'items':clean,'subtotal':total,'event_date':day,'currency':'CAD','test_only':True,'payments_enabled':False,'fulfilment':fulfilment(data)}
 
 def init_inventory(c):
     execute(c,'CREATE TABLE IF NOT EXISTS rental_inventory (product_id TEXT PRIMARY KEY, quantity INTEGER NOT NULL CHECK(quantity >= 0))')
@@ -239,8 +252,9 @@ class Handler(BaseHTTPRequestHandler):
                     if not uid:return self.send(401,{'error':'Sign in required'})
                     row=execute(c,'SELECT q.id,q.mode,q.items,q.total,q.event_date FROM test_quotes q JOIN customer_quote_links l ON q.id=l.reference WHERE q.id=? AND l.customer_id=?',(ref,uid)).fetchone()
                 if not row:return self.send(404,{'error':'Quotation not found'})
+                with db() as c: method=execute(c,'SELECT method,postal_code FROM quote_fulfilment WHERE reference=?',(ref,)).fetchone()
                 from quote_pdf import render_quote_pdf
-                return self.send(200,render_quote_pdf({'reference':row[0],'mode':row[1],'items':json.loads(row[2]),'subtotal':row[3],'event_date':row[4]}),'application/pdf')
+                return self.send(200,render_quote_pdf({'reference':row[0],'mode':row[1],'items':json.loads(row[2]),'subtotal':row[3],'event_date':row[4],'fulfilment':{'method':method[0],'postal_code':method[1]} if method else {}}),'application/pdf')
             except Exception:return self.send(503,{'error':'PDF unavailable'})
         if path=='/api/customer/history':
             try:
@@ -435,6 +449,7 @@ class Handler(BaseHTTPRequestHandler):
             ref=secrets.token_urlsafe(18)
             with db() as c:
                 execute(c,'INSERT INTO test_quotes VALUES (?,?,?,?,?,?)',(ref,str(time.time()),result['mode'],json.dumps(result['items']),result['subtotal'],result['event_date']))
+                execute(c,'INSERT INTO quote_fulfilment VALUES (?,?,?)',(ref,result['fulfilment']['method'],result['fulfilment']['postal_code']))
                 uid=self.pilot_customer_id(c)
                 if uid:execute(c,'INSERT INTO customer_quote_links VALUES (?,?)',(ref,uid))
                 recipient=execute(c,'SELECT email FROM customers WHERE id=?',(uid,)).fetchone()[0] if uid else None

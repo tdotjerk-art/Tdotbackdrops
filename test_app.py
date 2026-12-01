@@ -261,3 +261,11 @@ class QuotePDFTests(unittest.TestCase):
         content=render_quote_pdf({'reference':'TEST-pdf','mode':'sale','event_date':None,'subtotal':30899,'items':[{'name':'Classic arch — Large','qty':1,'unit':30899,'colour_name':'Matte Black'}]})
         self.assertTrue(content.startswith(b'%PDF-'))
         self.assertGreater(len(content),1000)
+
+class FulfilmentTests(unittest.TestCase):
+    def test_delivery_and_pickup(self):
+        from app import fulfilment
+        self.assertEqual(fulfilment({'fulfilment':'delivery','postal_code':'m6r2k3'})['postal_code'],'M6R 2K3')
+        self.assertIsNone(fulfilment({'fulfilment':'delivery','postal_code':'M6R 2K3'})['delivery_fee'])
+        self.assertEqual(fulfilment({'fulfilment':'pickup'})['delivery_fee'],0)
+        with self.assertRaises(ValueError):fulfilment({'fulfilment':'delivery','postal_code':'invalid'})
