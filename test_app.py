@@ -13,9 +13,15 @@ class QuoteTests(unittest.TestCase):
         r=quote({'mode':'rental','event_date':'2099-01-01','items':[{'id':'BP02-L','qty':3,'colour':'006'}]})
         self.assertEqual(r['subtotal'],43500)
         self.assertEqual(r['items'][0]['colour_hex'],'#A5B398')
-    def test_standard_black(self):
+    def test_premium_black(self):
         r=quote({'mode':'rental','event_date':'2099-01-01','items':[{'id':'BP02-L','qty':1,'colour':'002'}]})
+        self.assertEqual(r['subtotal'],14500)
+    def test_standard_white(self):
+        r=quote({'mode':'rental','event_date':'2099-01-01','items':[{'id':'BP02-L','qty':1,'colour':'001'}]})
         self.assertEqual(r['subtotal'],8500)
+    def test_black_purchase_no_surcharge(self):
+        r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':1,'colour':'002'}]})
+        self.assertEqual(r['subtotal'],24900)
     def test_purchase_colour(self):
         r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':1,'colour':'024'}]})
         self.assertEqual(r['subtotal'],24900)

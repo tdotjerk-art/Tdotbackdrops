@@ -63,7 +63,7 @@ def quote(data,price_products=None):
         if not isinstance(pid,str) or pid not in BY_ID or pid in seen or type(q) is not int or not 1<=q<=20: raise ValueError('Invalid product or quantity')
         seen.add(pid); p=price_map[pid]; code=item.get('colour','001')
         if not isinstance(code,str) or code not in COLOUR_BY_CODE or (mode=='rental' and code not in ('001','002','003','004','005','006')): raise ValueError('Invalid colour')
-        unit=p[mode]+(6000 if mode=='rental' and code not in ('001','002') else 0); total+=unit*q
+        unit=p[mode]+(6000 if mode=='rental' and code != '001' else 0); total+=unit*q
         clean.append({'id':pid,'qty':q,'unit':unit,'name':p['name'],'colour':code,'colour_name':COLOUR_BY_CODE[code][1],'colour_hex':COLOUR_BY_CODE[code][2]})
     return {'mode':mode,'items':clean,'subtotal':total,'event_date':day,'currency':'CAD','test_only':True,'payments_enabled':False}
 
