@@ -328,3 +328,27 @@ class DeliveryZoneTests(unittest.TestCase):
                 self.assertIsNone(app.delivery_price(c,'delivery','M9B 1A1','sale')['delivery_fee'])
                 self.assertEqual(app.pickup_preference({'pickup_date':'2099-01-01','pickup_window':'morning'},'pickup')['window'],'morning')
                 with self.assertRaises(ValueError):app.pickup_preference({'pickup_date':'2099-01-01','pickup_window':'morning'},'delivery')
+
+class CommercialOrderTests(unittest.TestCase):
+    def test_order_payment_stock_and_invoice(self):
+        import app,tempfile,os
+        from order_invoice import invoice_pdf
+        with tempfile.TemporaryDirectory() as folder,patch('app.DB_URL',''),patch('app.SQLITE_PATH',os.path.join(folder,'test.sqlite')):
+            app.init()
+            data={'name':'Test Customer','email':'test@example.com','consent':True,'request_key':'test-order-request-123456789','quotation':{'mode':'rental','event_date':'2099-01-01','items':[{'id':'BP02-L','qty':1,'colour':'002'}]}}
+            with app.db() as c:
+                app.execute(c,"INSERT INTO rental_inventory VALUES ('BP02-L',1)")
+                r=app.commercial_request(c,data)
+            with app.db() as c:ref=app.confirm_commercial_order(c,{'reference':r['reference'],'delivery':0,'tax':0,'agreed':True})
+            with app.db() as c:
+                self.assertEqual(app.available_inventory(c,'2099-01-01')['BP02-L'],0)
+                self.assertEqual(app.commercial_orders(c)[0]['balance'],10499)
+            p={'reference':ref,'amount':5000,'method':'cash','payment_key':'test-payment-key-123456789'}
+            with app.db() as c:app.record_manual_payment(c,p)
+            with app.db() as c:app.record_manual_payment(c,p)
+            with app.db() as c:
+                o=app.commercial_orders(c)[0]
+                self.assertEqual(o['balance'],5499)
+                self.assertTrue(invoice_pdf(o).startswith(b'%PDF-'))
+            with self.assertRaises(ValueError):
+                with app.db() as c:app.change_order_status(c,{'reference':ref,'status':'cancelled'})

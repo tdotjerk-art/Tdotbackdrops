@@ -1,0 +1,24 @@
+from io import BytesIO
+from html import escape
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import letter
+from datetime import datetime, timezone
+
+def invoice_pdf(o):
+    out=BytesIO()
+    doc=SimpleDocTemplate(out,pagesize=letter,rightMargin=42,leftMargin=42,topMargin=42,bottomMargin=42)
+    styles=getSampleStyleSheet()
+    styles['Title'].textColor=colors.HexColor('#21483f')
+    p=lambda s:Paragraph(escape(str(s)),styles['BodyText'])
+    money=lambda n:'CAD $'+format(n/100,',.2f')
+    q=o['quotation']
+    story=[Paragraph('T DOT BACKDROPS',styles['Title']),Paragraph('Invoice',styles['Heading1']),p('Invoice reference: '+o['reference']),p('Issued: '+datetime.fromtimestamp(o['created_at'],timezone.utc).strftime('%Y-%m-%d')),p('Customer: '+o['name']+' | '+o['email']),p('Status: '+o['status']),p('Type: '+q['mode']+' | Event date: '+(q['event_date'] or 'Not applicable')),Spacer(1,16)]
+    rows=[[p('Equipment / colour'),p('Qty'),p('Unit CAD'),p('Line CAD')]]
+    for i in q['items']:rows.append([p(i['name']+' / '+i['colour_name']),p(i['qty']),p(format(i['unit']/100,'.2f')),p(format(i['unit']*i['qty']/100,'.2f'))])
+    t=Table(rows,colWidths=[258,48,100,122],repeatRows=1)
+    t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#dce8e1')),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),8),('LINEBELOW',(0,0),(-1,-1),.5,colors.lightgrey)]))
+    story.extend([t,Spacer(1,16),p('Equipment subtotal: '+money(q['subtotal'])),p('Delivery: '+money(o['delivery'])),p('Applicable tax recorded: '+money(o['tax'])),Paragraph('Total: '+money(o['total']),styles['Heading2']),p('Payments recorded: '+money(o['paid'])),p('Balance: '+money(o['balance'])),p('Contact: tdotbackdrops@gmail.com'),p('Manual payment record. No online payment was processed.')])
+    doc.build(story)
+    return out.getvalue()

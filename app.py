@@ -43,6 +43,8 @@ def init():
         accounts.init_accounts(c,execute)
         execute(c,'CREATE TABLE IF NOT EXISTS delivery_zones (prefix TEXT PRIMARY KEY, label TEXT NOT NULL, sale_fee INTEGER NOT NULL CHECK(sale_fee>=0), rental_fee INTEGER NOT NULL CHECK(rental_fee>=0), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))')
         execute(c,"CREATE TABLE IF NOT EXISTS commercial_requests (reference TEXT PRIMARY KEY, request_key TEXT UNIQUE NOT NULL, created_at BIGINT NOT NULL, contact_name TEXT NOT NULL, email TEXT NOT NULL, quotation TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('new','contacted','closed')), notice_status TEXT NOT NULL DEFAULT 'pending')")
+        execute(c,"CREATE TABLE IF NOT EXISTS commercial_orders (reference TEXT PRIMARY KEY, request_reference TEXT UNIQUE NOT NULL REFERENCES commercial_requests(reference), created_at BIGINT NOT NULL, snapshot TEXT NOT NULL, total BIGINT NOT NULL, status TEXT NOT NULL CHECK(status IN ('confirmed','completed','cancelled')), tax BIGINT NOT NULL, delivery BIGINT NOT NULL)")
+        execute(c,"CREATE TABLE IF NOT EXISTS manual_payments (reference TEXT PRIMARY KEY, order_reference TEXT NOT NULL REFERENCES commercial_orders(reference), created_at BIGINT NOT NULL, amount BIGINT NOT NULL CHECK(amount>0), method TEXT NOT NULL CHECK(method IN ('cash','etransfer','other')))")
         execute(c,'CREATE TABLE IF NOT EXISTS request_pickup (reference TEXT PRIMARY KEY REFERENCES commercial_requests(reference), preferred_date TEXT NOT NULL, preferred_window TEXT NOT NULL)')
         execute(c,'CREATE TABLE IF NOT EXISTS quote_fulfilment (reference TEXT PRIMARY KEY REFERENCES test_quotes(id), method TEXT NOT NULL, postal_code TEXT)')
         execute(c,'CREATE TABLE IF NOT EXISTS pilot_quote_uses (quote_reference TEXT PRIMARY KEY REFERENCES test_quotes(id), reservation_reference TEXT NOT NULL REFERENCES rental_pilot(reference))')
@@ -208,6 +210,62 @@ def commercial_request(c,data):
 def commercial_list(c):
     rows=execute(c,'SELECT reference,created_at,contact_name,email,quotation,status,notice_status FROM commercial_requests ORDER BY created_at DESC LIMIT 100').fetchall()
     return [{'reference':r[0],'created_at':r[1],'name':r[2],'email':r[3],'quotation':json.loads(r[4]),'status':r[5],'notice_status':r[6]} for r in rows]
+def confirm_commercial_order(c,data):
+    if not isinstance(data,dict) or set(data)!={'reference','delivery','tax','agreed'} or data['agreed'] is not True:raise ValueError('Confirm agreed terms first')
+    ref=data['reference'];delivery=data['delivery'];tax=data['tax']
+    if not isinstance(ref,str) or any(type(v) is not int or not 0<=v<=100000000 for v in (delivery,tax)):raise ValueError('Invalid amounts')
+    if not DB_URL:execute(c,'BEGIN IMMEDIATE')
+    row=execute(c,'SELECT contact_name,email,quotation,status FROM commercial_requests WHERE reference=?'+(' FOR UPDATE' if DB_URL else ''),(ref,)).fetchone()
+    if not row or row[3]=='closed':raise ValueError('Open inquiry required')
+    if execute(c,'SELECT reference FROM commercial_orders WHERE request_reference=?',(ref,)).fetchone():raise ValueError('Order already exists')
+    q=json.loads(row[2]);order='ORD-'+secrets.token_urlsafe(12)
+    if q['fulfilment']['method']=='pickup' and delivery:raise ValueError('Pickup delivery fee must be zero')
+    if q['mode']=='rental':
+        if date.fromisoformat(q['event_date'])<date.today():raise ValueError('Event date has passed')
+        items=sorted(q['items'],key=lambda i:i['id'])
+        for i in items:
+            if not execute(c,'SELECT quantity FROM rental_inventory WHERE product_id=?'+(' FOR UPDATE' if DB_URL else ''),(i['id'],)).fetchone():raise ValueError('Stock not configured')
+        stock=available_inventory(c,q['event_date'])
+        if any(stock.get(i['id'],0)<i['qty'] for i in items):raise ValueError('Insufficient available stock')
+        for i in items:execute(c,'INSERT INTO rental_allocations VALUES (?,?,?,?)',(order,i['id'],q['event_date'],i['qty']))
+    snap={'name':row[0],'email':row[1],'quotation':q}
+    total=q['subtotal']+delivery+tax
+    execute(c,"INSERT INTO commercial_orders VALUES (?,?,?,?,?,'confirmed',?,?)",(order,ref,int(time.time()),json.dumps(snap),total,tax,delivery))
+    execute(c,"UPDATE commercial_requests SET status='closed' WHERE reference=?",(ref,))
+    return order
+def commercial_orders(c):
+    rows=execute(c,'SELECT reference,request_reference,created_at,snapshot,total,status,tax,delivery FROM commercial_orders ORDER BY created_at DESC LIMIT 100').fetchall()
+    return [order_details(c,r) for r in rows]
+def order_details(c,r):
+    payments=execute(c,'SELECT reference,created_at,amount,method FROM manual_payments WHERE order_reference=? ORDER BY created_at',(r[0],)).fetchall()
+    paid=sum(p[2] for p in payments)
+    return {'reference':r[0],'request_reference':r[1],'created_at':r[2],**json.loads(r[3]),'total':r[4],'status':r[5],'tax':r[6],'delivery':r[7],'paid':paid,'balance':r[4]-paid,'payments':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3]} for p in payments]}
+def record_manual_payment(c,data):
+    if not isinstance(data,dict) or set(data)!={'reference','amount','method','payment_key'}:raise ValueError('Invalid payment')
+    ref=data['reference'];amount=data['amount'];method=data['method'];key=data['payment_key']
+    if not isinstance(ref,str) or type(amount) is not int or amount<=0 or method not in ('cash','etransfer','other') or not isinstance(key,str) or not re.fullmatch(r'[a-zA-Z0-9-]{20,80}',key):raise ValueError('Invalid payment')
+    if not DB_URL:execute(c,'BEGIN IMMEDIATE')
+    row=execute(c,'SELECT total,status FROM commercial_orders WHERE reference=?'+(' FOR UPDATE' if DB_URL else ''),(ref,)).fetchone()
+    if not row or row[1]=='cancelled':raise ValueError('Active order required')
+    prior=execute(c,'SELECT order_reference,amount,method FROM manual_payments WHERE reference=?',(key,)).fetchone()
+    if prior:
+        if tuple(prior)!=(ref,amount,method):raise ValueError('Payment key conflict')
+        return
+    paid=execute(c,'SELECT COALESCE(SUM(amount),0) FROM manual_payments WHERE order_reference=?',(ref,)).fetchone()[0]
+    if paid+amount>row[0]:raise ValueError('Payment exceeds balance')
+    execute(c,'INSERT INTO manual_payments VALUES (?,?,?,?,?)',(key,ref,int(time.time()),amount,method))
+def change_order_status(c,data):
+    if not isinstance(data,dict) or set(data)!={'reference','status'} or not isinstance(data['reference'],str) or data['status'] not in ('completed','cancelled'):raise ValueError('Invalid status')
+    if not DB_URL:execute(c,'BEGIN IMMEDIATE')
+    ref=data['reference']
+    row=execute(c,'SELECT status,total FROM commercial_orders WHERE reference=?'+(' FOR UPDATE' if DB_URL else ''),(ref,)).fetchone()
+    if not row or row[0]!='confirmed':raise ValueError('Confirmed order required')
+    paid=execute(c,'SELECT COALESCE(SUM(amount),0) FROM manual_payments WHERE order_reference=?',(ref,)).fetchone()[0]
+    if data['status']=='cancelled':
+        if paid:raise ValueError('Paid order requires separate refund handling')
+        execute(c,'DELETE FROM rental_allocations WHERE reference=?',(ref,))
+    elif paid!=row[1]:raise ValueError('Outstanding balance')
+    execute(c,'UPDATE commercial_orders SET status=? WHERE reference=?',(data['status'],ref))
 def owner_authorized(header):
     token=os.environ.get('OWNER_DASHBOARD_TOKEN','')
     return len(token)>=32 and isinstance(header,str) and secrets.compare_digest(header.encode(),('Bearer '+token).encode())
@@ -346,6 +404,23 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as c: zones=list_delivery_zones(c)
                 return self.send(200,{'zones':zones})
             except Exception:return self.send(503,{'error':'Delivery settings unavailable'})
+        if path=='/api/owner/orders':
+            if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            try:
+                with db() as c:rows=commercial_orders(c)
+                return self.send(200,{'orders':rows})
+            except Exception:return self.send(503,{'error':'Orders unavailable'})
+        if path=='/api/owner/invoice':
+            if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            try:
+                ref=parse_qs(urlsplit(self.path).query).get('reference',[''])[0]
+                with db() as c:
+                    row=execute(c,'SELECT reference,request_reference,created_at,snapshot,total,status,tax,delivery FROM commercial_orders WHERE reference=?',(ref,)).fetchone()
+                    if not row:return self.send(404,{'error':'Order not found'})
+                    order=order_details(c,row)
+                from order_invoice import invoice_pdf
+                return self.send(200,invoice_pdf(order),'application/pdf')
+            except Exception:return self.send(503,{'error':'Invoice unavailable'})
         if path=='/api/owner/requests':
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
             try:
@@ -420,6 +495,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200,{'ok':True})
             except (ValueError,TypeError):return self.send(400,{'error':'Invalid zone or fee'})
             except Exception:return self.send(503,{'error':'Unable to save zone'})
+        if path in ('/api/owner/order-confirm','/api/owner/order-payment','/api/owner/order-status'):
+            if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=2048:raise ValueError('Invalid request')
+                data=json.loads(self.rfile.read(length));ref=None
+                with db() as c:
+                    if path.endswith('order-confirm'):ref=confirm_commercial_order(c,data)
+                    elif path.endswith('order-payment'):record_manual_payment(c,data)
+                    else:change_order_status(c,data)
+                return self.send(200,{'ok':True,'reference':ref})
+            except ValueError as e:return self.send(400,{'error':str(e)})
+            except Exception:return self.send(503,{'error':'Order operation failed; refresh before retrying'})
         if path in ('/api/quote-request','/api/owner/request-status'):
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
             if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
