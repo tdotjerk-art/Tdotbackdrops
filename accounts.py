@@ -116,3 +116,21 @@ def send_reservation_test_email(reservation):
     req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
     with urlopen(req,timeout=10) as response:
         if response.status!=201:raise RuntimeError('Email delivery request failed')
+
+def send_quote_test_email(quotation,recipient):
+    # Private pilot: never send quotation mail to arbitrary addresses.
+    if not email_configured():raise RuntimeError('Email not configured')
+    sender=normalize_email(os.environ['BREVO_SENDER_EMAIL'])
+    if normalize_email(recipient)!=sender:raise ValueError('Private test recipient only')
+    subject='[TEST] T Dot Backdrops — '+('Purchase' if quotation['mode']=='sale' else 'Rental')+' quotation confirmation'
+    lines=['Your quotation has been saved.','Reference: '+quotation['reference'],'Type: '+('Purchase' if quotation['mode']=='sale' else 'Rental'),'Event date: '+(quotation['event_date'] or 'Not selected')]
+    for item in quotation['items']:
+        fee=(0 if item['colour']=='001' else (5999 if quotation['mode']=='sale' else 1999))
+        lines.append(item['name']+' | '+item.get('size','')+' | '+item['colour_name']+' | Quantity: '+str(item['qty'])+' | Base CAD $'+format((item['unit']-fee)/100,'.2f')+' + colour CAD $'+format(fee/100,'.2f')+' per unit | Line total CAD $'+format(item['qty']*item['unit']/100,'.2f'))
+    lines.extend(['Estimated subtotal: CAD $'+format(quotation['subtotal']/100,'.2f')+' before tax','Pickup or delivery: not arranged; separate confirmation required.','My account: '+os.environ['PUBLIC_ORIGIN'].rstrip('/')+'/account','Contact: '+sender,'Business notification: this signed-in test quotation has been saved for review.','TEST ONLY — No booking, paid order or payment was made.'])
+    rows=''.join('<tr><td style="padding:12px;border-bottom:1px solid #ded5c7">'+escape(line)+'</td></tr>' for line in lines[:-1])
+    html='<html><body style="background:#f4f1eb;font-family:Arial,sans-serif;color:#272727"><table role="presentation" width="100%" cellpadding="16"><tr><td align="center"><table role="presentation" width="100%" style="max-width:600px;background:white"><tr><td style="background:#21483f;color:white;font-size:22px;padding:24px;font-weight:bold">T DOT BACKDROPS</td></tr><tr><td style="padding:20px"><h2>Quotation confirmation</h2><table width="100%" style="border-collapse:collapse">'+rows+'</table><p><a href="'+escape(os.environ['PUBLIC_ORIGIN'].rstrip('/')+'/account',quote=True)+'" style="color:#21483f">View my account</a></p><p style="background:#eee;padding:12px">'+escape(lines[-1])+'</p></td></tr></table></td></tr></table></body></html>'
+    payload={'sender':{'name':'T Dot Backdrops','email':sender},'to':[{'email':sender}],'subject':subject,'textContent':'\n'.join(lines),'htmlContent':html}
+    req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
+    with urlopen(req,timeout=10) as response:
+        if response.status!=201:raise RuntimeError('Email delivery request failed')

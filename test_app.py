@@ -239,3 +239,18 @@ class CustomerHistoryTests(unittest.TestCase):
             with self.assertRaises(ValueError):app.request_pilot_cancellation(c,'b','TEST-x')
             app.request_pilot_cancellation(c,'a','TEST-x')
             self.assertTrue(app.customer_history(c,'a')['reservations'][0]['cancellation_requested'])
+
+class QuoteEmailTests(unittest.TestCase):
+    def test_quote_mail_private_recipient_and_prices(self):
+        import accounts,json
+        r={'reference':'example','mode':'sale','event_date':None,'subtotal':30899,'items':[{'name':'Classic arch — Large','size':'36 × 72 in','colour':'002','colour_name':'Matte Black','qty':1,'unit':30899}]}
+        with patch.dict('os.environ',{'BREVO_API_KEY':'test','BREVO_SENDER_EMAIL':'owner@example.com','PUBLIC_ORIGIN':'https://example.com'}):
+            with patch('accounts.urlopen') as send:
+                send.return_value.__enter__.return_value.status=201
+                accounts.send_quote_test_email(r,'owner@example.com')
+                payload=json.loads(send.call_args.args[0].data)
+                self.assertEqual(payload['to'],[{'email':'owner@example.com'}])
+                self.assertIn('59.99',payload['textContent'])
+                self.assertIn('308.99',payload['textContent'])
+                self.assertIn('Quotation confirmation',payload['htmlContent'])
+                with self.assertRaises(ValueError):accounts.send_quote_test_email(r,'other@example.com')

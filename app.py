@@ -402,7 +402,26 @@ class Handler(BaseHTTPRequestHandler):
                 execute(c,'INSERT INTO test_quotes VALUES (?,?,?,?,?,?)',(ref,str(time.time()),result['mode'],json.dumps(result['items']),result['subtotal'],result['event_date']))
                 uid=self.pilot_customer_id(c)
                 if uid:execute(c,'INSERT INTO customer_quote_links VALUES (?,?)',(ref,uid))
+                recipient=execute(c,'SELECT email FROM customers WHERE id=?',(uid,)).fetchone()[0] if uid else None
         except Exception: return self.send(503,{'error':'Database unavailable; quote not saved'})
-        return self.send(201,{**result,'reference':ref,'status':'test_quote_not_a_booking'})
+        email_status='sign_in_required'
+        if recipient:
+            email_status='not_enabled'
+            if os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')=='pilot' and pilot_email_allowed(recipient):
+                # Limit private pilot email traffic per account; saving quotes remains independent.
+                with MUTEX:
+                    key='quote-email:'+uid
+                    now=time.monotonic()
+                    recent=[t for t in AUTH_RATE.get(key,[]) if now-t<60]
+                    allowed=len(recent)<3
+                    if allowed:recent.append(now)
+                    AUTH_RATE[key]=recent
+                if allowed:
+                    try:
+                        accounts.send_quote_test_email({**result,'reference':ref,'items':[{**i,'size':BY_ID[i['id']]['size']} for i in result['items']]},recipient)
+                        email_status='accepted'
+                    except Exception:email_status='failed'
+                else:email_status='rate_limited'
+        return self.send(201,{**result,'reference':ref,'status':'test_quote_not_a_booking','email_status':email_status})
 if __name__=='__main__':
     init(); ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler).serve_forever()
