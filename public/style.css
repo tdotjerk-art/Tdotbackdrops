@@ -51,3 +51,16 @@ button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visi
 .colour-disclosure[open]{padding:0 0 12px}
 .colour-disclosure[open]>:not(summary){margin:12px}
 .colour-disclosure>summary:focus-visible{outline:3px solid #21483f;outline-offset:-4px}
+
+/* Compact monthly rental calendar, using existing brand colours. */
+.rental-calendar{max-width:480px;margin:14px 0 18px;padding:14px;background:#fff;border:1px solid #ded5c7;border-radius:12px}
+.calendar-controls{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+.calendar-controls strong{text-align:center;font-size:16px}
+.calendar-controls button{padding:8px 10px;min-height:44px}
+.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.calendar-weekday{text-align:center;font-size:12px;font-weight:650;color:#625b51}
+.calendar-day{width:100%;min-width:0;min-height:44px;padding:4px;background:#faf8f4;border:1px solid #ded5c7;color:#26231f;box-shadow:none}
+.calendar-day[aria-pressed=true]{background:#21483f;color:white;border-color:#21483f}
+.calendar-day:disabled{opacity:.4;cursor:not-allowed}
+.calendar-hint{font-size:13px;color:#625b51;margin:12px 0 0}
+@media(max-width:380px){.rental-calendar{padding:8px}.calendar-grid{gap:2px}.calendar-controls button{padding:5px;font-size:12px}.calendar-controls strong{font-size:14px}.calendar-day{padding:2px}}
