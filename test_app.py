@@ -311,3 +311,20 @@ class CommercialRequestTests(unittest.TestCase):
             data['consent']=False
             with self.assertRaises(ValueError):
                 with app.db() as c:app.commercial_request(c,data)
+
+class DeliveryZoneTests(unittest.TestCase):
+    def test_zone_activation_and_pickup(self):
+        import app,tempfile,os
+        with tempfile.TemporaryDirectory() as folder,patch('app.DB_URL',''),patch('app.SQLITE_PATH',os.path.join(folder,'test.sqlite')):
+            app.init()
+            with app.db() as c:
+                z={'prefix':'M6R','label':'Test zone','sale_fee':3000,'rental_fee':5000,'enabled':False}
+                app.save_delivery_zone(c,z)
+                self.assertIsNone(app.delivery_price(c,'delivery','M6R 2K3','sale')['delivery_fee'])
+                z['enabled']=True
+                app.save_delivery_zone(c,z)
+                self.assertEqual(app.delivery_price(c,'delivery','M6R 2K3','sale')['delivery_fee'],3000)
+                self.assertEqual(app.delivery_price(c,'delivery','M6R 2K3','rental')['delivery_fee'],5000)
+                self.assertIsNone(app.delivery_price(c,'delivery','M9B 1A1','sale')['delivery_fee'])
+                self.assertEqual(app.pickup_preference({'pickup_date':'2099-01-01','pickup_window':'morning'},'pickup')['window'],'morning')
+                with self.assertRaises(ValueError):app.pickup_preference({'pickup_date':'2099-01-01','pickup_window':'morning'},'delivery')

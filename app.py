@@ -41,7 +41,9 @@ def init():
         execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
         init_inventory(c)
         accounts.init_accounts(c,execute)
+        execute(c,'CREATE TABLE IF NOT EXISTS delivery_zones (prefix TEXT PRIMARY KEY, label TEXT NOT NULL, sale_fee INTEGER NOT NULL CHECK(sale_fee>=0), rental_fee INTEGER NOT NULL CHECK(rental_fee>=0), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))')
         execute(c,"CREATE TABLE IF NOT EXISTS commercial_requests (reference TEXT PRIMARY KEY, request_key TEXT UNIQUE NOT NULL, created_at BIGINT NOT NULL, contact_name TEXT NOT NULL, email TEXT NOT NULL, quotation TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('new','contacted','closed')), notice_status TEXT NOT NULL DEFAULT 'pending')")
+        execute(c,'CREATE TABLE IF NOT EXISTS request_pickup (reference TEXT PRIMARY KEY REFERENCES commercial_requests(reference), preferred_date TEXT NOT NULL, preferred_window TEXT NOT NULL)')
         execute(c,'CREATE TABLE IF NOT EXISTS quote_fulfilment (reference TEXT PRIMARY KEY REFERENCES test_quotes(id), method TEXT NOT NULL, postal_code TEXT)')
         execute(c,'CREATE TABLE IF NOT EXISTS pilot_quote_uses (quote_reference TEXT PRIMARY KEY REFERENCES test_quotes(id), reservation_reference TEXT NOT NULL REFERENCES rental_pilot(reference))')
         execute(c,'CREATE TABLE IF NOT EXISTS customer_quote_links (reference TEXT PRIMARY KEY REFERENCES test_quotes(id), customer_id TEXT NOT NULL REFERENCES customers(id))')
@@ -162,19 +164,46 @@ def request_pilot_cancellation(c,uid,ref):
     row=execute(c,"SELECT p.reference FROM rental_pilot p JOIN customer_pilot_links l ON p.reference=l.reference WHERE p.reference=? AND l.customer_id=? AND p.status='active'",(ref,uid)).fetchone()
     if not row:raise ValueError('Active reservation not found')
     execute(c,'INSERT INTO pilot_cancel_requests VALUES (?,?) ON CONFLICT(reference) DO NOTHING',(ref,int(time.time())))
+def save_delivery_zone(c,data):
+    if not isinstance(data,dict) or set(data)!={'prefix','label','sale_fee','rental_fee','enabled'}:raise ValueError('Invalid zone')
+    prefix=data['prefix'];label=data['label']
+    if not isinstance(prefix,str) or not re.fullmatch(r'[ABCEGHJ-NPRSTVXY][0-9][ABCEGHJ-NPRSTV-Z]',prefix):raise ValueError('Enter a three-character Canadian postal prefix')
+    if not isinstance(label,str) or not 1<=len(label.strip())<=80:raise ValueError('Enter a zone name')
+    if any(type(data[k]) is not int or not 0<=data[k]<=100000 for k in ('sale_fee','rental_fee')) or type(data['enabled']) is not bool:raise ValueError('Invalid fee')
+    execute(c,'INSERT INTO delivery_zones VALUES (?,?,?,?,?) ON CONFLICT(prefix) DO UPDATE SET label=excluded.label,sale_fee=excluded.sale_fee,rental_fee=excluded.rental_fee,enabled=excluded.enabled',(prefix,label.strip(),data['sale_fee'],data['rental_fee'],int(data['enabled'])))
+def list_delivery_zones(c):
+    return [{'prefix':r[0],'label':r[1],'sale_fee':r[2],'rental_fee':r[3],'enabled':bool(r[4])} for r in execute(c,'SELECT prefix,label,sale_fee,rental_fee,enabled FROM delivery_zones ORDER BY prefix').fetchall()]
+def delivery_price(c,method,postal,mode):
+    if mode not in ('sale','rental'):raise ValueError('Invalid mode')
+    f=fulfilment({'fulfilment':method,'postal_code':postal})
+    if method=='delivery':
+        row=execute(c,'SELECT label,sale_fee,rental_fee FROM delivery_zones WHERE prefix=? AND enabled=1',(f['postal_code'][:3],)).fetchone()
+        if row:f.update({'zone':row[0],'delivery_fee':row[1] if mode=='sale' else row[2]})
+    return f
+def pickup_preference(data,method):
+    day=data.get('pickup_date','');window=data.get('pickup_window','')
+    if not isinstance(day,str) or not isinstance(window,str):raise ValueError('Invalid pickup preference')
+    if not day and not window:return None
+    if method!='pickup' or len(day)!=10 or date.fromisoformat(day)<date.today() or window not in ('morning','afternoon','evening'):raise ValueError('Invalid pickup preference')
+    return {'date':day,'window':window}
 def commercial_request(c,data):
-    if not isinstance(data,dict) or set(data)!={'name','email','consent','request_key','quotation'}:raise ValueError('Invalid request')
+    if not isinstance(data,dict) or set(data)-{'name','email','consent','request_key','quotation','pickup_date','pickup_window'} or not {'name','email','consent','request_key','quotation'}<=set(data):raise ValueError('Invalid request')
     name=data['name'];key=data['request_key']
     if not isinstance(name,str) or not 1<=len(name.strip())<=100 or any(ord(ch)<32 for ch in name):raise ValueError('Enter your name')
     if data['consent'] is not True:raise ValueError('Consent required')
     if not isinstance(key,str) or not re.fullmatch(r'[a-zA-Z0-9-]{20,80}',key):raise ValueError('Invalid request key')
     email=accounts.normalize_email(data['email'])
     q=quote(data['quotation'],current_products(c))
+    f=q['fulfilment'];q['fulfilment']=delivery_price(c,f['method'],f['postal_code'] or '',q['mode'])
+    pickup=pickup_preference(data,f['method'])
+    if pickup and q['mode']=='rental' and pickup['date']>q['event_date']:raise ValueError('Pickup cannot follow event date')
+    q['pickup_preference']=pickup
     ref='Q-'+secrets.token_urlsafe(15)
     row=execute(c,"INSERT INTO commercial_requests(reference,request_key,created_at,contact_name,email,quotation,status) VALUES (?,?,?,?,?,?,'new') ON CONFLICT(request_key) DO NOTHING RETURNING reference",(ref,key,int(time.time()),name.strip(),email,json.dumps(q))).fetchone()
     if not row:
         # Never reveal stored contact data or quotations on a duplicate token.
         return {'duplicate':True,'status':'already_received'}
+    if pickup:execute(c,'INSERT INTO request_pickup VALUES (?,?,?)',(ref,pickup['date'],pickup['window']))
     return {'reference':ref,'name':name.strip(),'email':email,'quotation':q,'status':'new','duplicate':False}
 def commercial_list(c):
     rows=execute(c,'SELECT reference,created_at,contact_name,email,quotation,status,notice_status FROM commercial_requests ORDER BY created_at DESC LIMIT 100').fetchall()
@@ -303,6 +332,20 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as c: email=accounts.session_customer(c,execute,self.customer_token())
                 return self.send(200,{'enabled':True,'email':email,'pilot':os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')=='pilot'})
             except Exception:return self.send(503,{'error':'Account service unavailable'})
+        if path=='/api/delivery-estimate':
+            try:
+                params=parse_qs(urlsplit(self.path).query)
+                mode=params.get('mode',[''])[0];postal=params.get('postal',[''])[0]
+                with db() as c: result=delivery_price(c,'delivery',postal,mode)
+                return self.send(200,result)
+            except ValueError:return self.send(400,{'error':'Enter a valid Canadian postal code'})
+            except Exception:return self.send(503,{'error':'Delivery estimate unavailable'})
+        if path=='/api/owner/delivery-zones':
+            if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            try:
+                with db() as c: zones=list_delivery_zones(c)
+                return self.send(200,{'zones':zones})
+            except Exception:return self.send(503,{'error':'Delivery settings unavailable'})
         if path=='/api/owner/requests':
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
             try:
@@ -358,13 +401,25 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError) as exc:
                 print(f'Gallery image error: {filename}: {type(exc).__name__}', flush=True)
                 return self.send(404,{'error':'Image unavailable'})
-        files={'/account':('account.html','text/html'),'/account.js':('account.js','application/javascript'),'/owner':('owner.html','text/html'),'/owner.js':('owner.js','application/javascript'),'/':('index.html','text/html'),'/app.js':('app.js','application/javascript'),'/style.css':('style.css','text/css')}
+        files={'/policies':('policies.html','text/html'),'/account':('account.html','text/html'),'/account.js':('account.js','application/javascript'),'/owner':('owner.html','text/html'),'/owner.js':('owner.js','application/javascript'),'/':('index.html','text/html'),'/app.js':('app.js','application/javascript'),'/style.css':('style.css','text/css')}
         if path in files:
             name,mime=files[path]; return self.send(200,(BASE/'public'/name).read_bytes(),mime+'; charset=utf-8')
         return self.send(404,{'error':'Not found'})
     def do_POST(self):
         path=urlsplit(self.path).path
         if path in ('/api/customer/register','/api/customer/login','/api/customer/logout','/api/customer/recover','/api/customer/verify','/api/customer/reset'):return self.customer_post(path)
+        if path=='/api/owner/delivery-zones':
+            if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=2048:raise ValueError('Invalid request')
+                data=json.loads(self.rfile.read(length))
+                with db() as c:save_delivery_zone(c,data)
+                return self.send(200,{'ok':True})
+            except (ValueError,TypeError):return self.send(400,{'error':'Invalid zone or fee'})
+            except Exception:return self.send(503,{'error':'Unable to save zone'})
         if path in ('/api/quote-request','/api/owner/request-status'):
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
             if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
@@ -397,7 +452,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     with db() as c:execute(c,'UPDATE commercial_requests SET notice_status=? WHERE reference=?',(notice,result['reference']))
                 except Exception:pass
-                return self.send(201,{'reference':result['reference'],'status':'received','subtotal':result['quotation']['subtotal']})
+                return self.send(201,{'reference':result['reference'],'status':'received','subtotal':result['quotation']['subtotal'],'delivery_fee':result['quotation']['fulfilment']['delivery_fee']})
             except (ValueError,TypeError,KeyError,OverflowError):return self.send(400,{'error':'Check your name, email, equipment, event date, delivery details and consent.'})
             except Exception:return self.send(503,{'error':'Request service unavailable. Please contact tdotbackdrops@gmail.com.'})
         if path=='/api/customer/pilot-reserve':
