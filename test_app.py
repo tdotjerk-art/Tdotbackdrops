@@ -206,3 +206,20 @@ class BrevoTests(unittest.TestCase):
 if __name__=='__main__':unittest.main()
 
 
+
+class ReservationEmailTests(unittest.TestCase):
+    def test_email_content_and_test_recipient(self):
+        import accounts, json
+        from unittest.mock import MagicMock
+        r={'reference':'TEST-example','event_date':'2099-01-01','items':[{'name':'Classic arch — Large','qty':1,'colour_name':'Matte Black','unit':10499}],'subtotal':10499,'status':'active'}
+        with patch.dict('os.environ',{'BREVO_API_KEY':'test-key','BREVO_SENDER_EMAIL':'owner@example.com','PUBLIC_ORIGIN':'https://example.com'}):
+            with patch('accounts.urlopen') as send:
+                send.return_value.__enter__.return_value.status=201
+                accounts.send_reservation_test_email(r)
+                payload=json.loads(send.call_args.args[0].data)
+                self.assertEqual(payload['to'],[{'email':'owner@example.com'}])
+                self.assertIn('TEST',payload['subject'])
+                self.assertIn('104.99',payload['textContent'])
+                r['status']='cancelled'
+                accounts.send_reservation_test_email(r)
+                self.assertIn('Cancellation',json.loads(send.call_args.args[0].data)['subject'])

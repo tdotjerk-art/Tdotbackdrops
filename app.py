@@ -114,6 +114,8 @@ def pilot_cancel(c,ref):
     if not isinstance(ref,str) or not ref.startswith('TEST-') or len(ref)>64: raise ValueError('Invalid test reference')
     row=execute(c,"UPDATE rental_pilot SET status='cancelled' WHERE reference=? AND status='active' RETURNING reference",(ref,)).fetchone()
     if not row: raise ValueError('Active test reservation not found')
+    r=execute(c,'SELECT reference,event_date,items,subtotal,status FROM rental_pilot WHERE reference=?',(ref,)).fetchone()
+    return {'reference':r[0],'event_date':r[1],'items':json.loads(r[2]),'subtotal':r[3],'status':r[4],'test_only':True}
 def pilot_list(c):
     rows=execute(c,'SELECT reference,event_date,items,subtotal,status FROM rental_pilot ORDER BY created_at DESC LIMIT 100').fetchall()
     return [{'reference':r[0],'event_date':r[1],'items':json.loads(r[2]),'subtotal':r[3],'status':r[4]} for r in rows]
@@ -281,7 +283,13 @@ class Handler(BaseHTTPRequestHandler):
                     if path.endswith('/reserve'): result=pilot_reserve(c,data)
                     else:
                         if set(data)!={'reference'}:raise ValueError('Invalid request')
-                        pilot_cancel(c,data['reference']);result={'status':'cancelled','test_only':True}
+                        result=pilot_cancel(c,data['reference'])
+                # Send only after database commit. Email failure must not undo the reservation or encourage duplicate submissions.
+                try:
+                    accounts.send_reservation_test_email(result)
+                    result['email_status']='accepted'
+                except Exception:
+                    result['email_status']='failed'
                 return self.send(200,result)
             except (ValueError,TypeError):return self.send(400,{'error':'Invalid request, insufficient test availability, or reservation already cancelled'})
             except Exception:return self.send(503,{'error':'Test reservation service unavailable'})

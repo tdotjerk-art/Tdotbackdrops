@@ -92,3 +92,21 @@ def send_test_email():
     req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
     with urlopen(req,timeout=10) as response:
         if response.status!=201:raise RuntimeError('Email delivery request failed')
+
+def reservation_email_text(reservation):
+    cancelled=reservation['status']=='cancelled'
+    title='Cancellation confirmation' if cancelled else 'Reservation confirmation'
+    lines=['TEST ONLY — '+title,'T Dot Backdrops','Reference: '+reservation['reference'],'Event date: '+reservation['event_date'],'Status: '+reservation['status']]
+    for item in reservation['items']:
+        lines.append(item['name']+' | Quantity: '+str(item['qty'])+' | Colour: '+item['colour_name']+' | CAD $'+format(item['unit']/100,'.2f')+' per unit')
+    lines.extend(['Rental subtotal: CAD $'+format(reservation['subtotal']/100,'.2f')+' before tax','Pickup or delivery: not arranged; requires separate confirmation.','Cancellation: owner dashboard test controls only.','Contact: '+normalize_email(os.environ['BREVO_SENDER_EMAIL']),'This is a private test; no real booking, payment or customer notification was made.'])
+    return '[TEST] T Dot Backdrops — '+title, '\n'.join(lines)
+
+def send_reservation_test_email(reservation):
+    if not email_configured():raise RuntimeError('Email not configured')
+    sender=normalize_email(os.environ['BREVO_SENDER_EMAIL'])
+    subject,body=reservation_email_text(reservation)
+    payload={'sender':{'name':'T Dot Backdrops','email':sender},'to':[{'email':sender}],'subject':subject,'textContent':body}
+    req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
+    with urlopen(req,timeout=10) as response:
+        if response.status!=201:raise RuntimeError('Email delivery request failed')
