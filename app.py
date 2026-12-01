@@ -192,7 +192,7 @@ def pickup_preference(data,method):
     if method!='pickup' or len(day)!=10 or date.fromisoformat(day)<date.today() or window not in ('morning','afternoon','evening'):raise ValueError('Invalid pickup preference')
     return {'date':day,'window':window}
 def commercial_request(c,data):
-    if not isinstance(data,dict) or set(data)-{'name','email','consent','request_key','quotation','pickup_date','pickup_window'} or not {'name','email','consent','request_key','quotation'}<=set(data):raise ValueError('Invalid request')
+    if not isinstance(data,dict) or set(data)-{'name','email','consent','request_key','quotation','pickup_date','pickup_window','payment_preference'} or not {'name','email','consent','request_key','quotation'}<=set(data):raise ValueError('Invalid request')
     name=data['name'];key=data['request_key']
     if not isinstance(name,str) or not 1<=len(name.strip())<=100 or any(ord(ch)<32 for ch in name):raise ValueError('Enter your name')
     if data['consent'] is not True:raise ValueError('Consent required')
@@ -203,6 +203,9 @@ def commercial_request(c,data):
     pickup=pickup_preference(data,f['method'])
     if pickup and q['mode']=='rental' and pickup['date']>q['event_date']:raise ValueError('Pickup cannot follow event date')
     q['pickup_preference']=pickup
+    preference=data.get('payment_preference','undecided')
+    if preference not in ('cash','etransfer','undecided'):raise ValueError('Invalid payment preference')
+    q['payment_preference']=preference
     ref='Q-'+secrets.token_urlsafe(15)
     row=execute(c,"INSERT INTO commercial_requests(reference,request_key,created_at,contact_name,email,quotation,status) VALUES (?,?,?,?,?,?,'new') ON CONFLICT(request_key) DO NOTHING RETURNING reference",(ref,key,int(time.time()),name.strip(),email,json.dumps(q))).fetchone()
     if not row:
@@ -236,6 +239,26 @@ def confirm_commercial_order(c,data):
     execute(c,"INSERT INTO commercial_orders VALUES (?,?,?,?,?,'confirmed',?,?)",(order,ref,int(time.time()),json.dumps(snap),total,tax,delivery))
     execute(c,"UPDATE commercial_requests SET status='closed' WHERE reference=?",(ref,))
     return order
+def prepare_order_notice(c,ref):
+    row=execute(c,'SELECT reference,request_reference,created_at,snapshot,total,status,tax,delivery FROM commercial_orders WHERE reference=?'+(' FOR UPDATE' if DB_URL else ''),(ref,)).fetchone()
+    if not row:raise ValueError('Order not found')
+    latest=execute(c,'SELECT MAX(created_at) FROM order_notices WHERE order_reference=?',(ref,)).fetchone()[0]
+    if latest and time.time()-latest<60:raise ValueError('Wait one minute before resending')
+    order=order_details(c,row)
+    notice=secrets.token_urlsafe(18)
+    execute(c,"INSERT INTO order_notices VALUES (?,?,?,'pending')",(notice,ref,int(time.time())))
+    return notice,order
+def deliver_order_notice(notice,order):
+    status='failed'
+    try:accounts.send_order_invoice(order);status='accepted'
+    except Exception:pass
+    try:
+        with db() as c:execute(c,'UPDATE order_notices SET status=? WHERE reference=?',(status,notice))
+    except Exception:return 'unknown'
+    return status
+def customer_order_rows(c,uid,ref=None):
+    sql='SELECT o.reference,o.request_reference,o.created_at,o.snapshot,o.total,o.status,o.tax,o.delivery FROM commercial_orders o JOIN verified_order_links l ON l.order_reference=o.reference WHERE l.customer_id=?'
+    return execute(c,sql+(' AND o.reference=?' if ref else ' ORDER BY o.created_at DESC LIMIT 100'),(uid,ref) if ref else (uid,)).fetchall()
 def commercial_orders(c):
     rows=execute(c,'SELECT reference,request_reference,created_at,snapshot,total,status,tax,delivery FROM commercial_orders ORDER BY created_at DESC LIMIT 100').fetchall()
     return [order_details(c,r) for r in rows]
@@ -245,7 +268,8 @@ def order_details(c,r):
     refunded=sum(p[2] for p in refunds)
     received=sum(p[2] for p in payments)
     paid=received-refunded
-    return {'reference':r[0],'request_reference':r[1],'created_at':r[2],**json.loads(r[3]),'total':r[4],'status':r[5],'tax':r[6],'delivery':r[7],'paid':paid,'received':received,'refunded':refunded,'balance':0 if r[5]=='cancelled' else r[4]-paid,'refunds':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3],'reason':p[4]} for p in refunds],'payments':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3]} for p in payments]}
+    notice=execute(c,'SELECT status FROM order_notices WHERE order_reference=? ORDER BY created_at DESC,reference DESC LIMIT 1',(r[0],)).fetchone()
+    return {'reference':r[0],'request_reference':r[1],'created_at':r[2],**json.loads(r[3]),'total':r[4],'status':r[5],'tax':r[6],'delivery':r[7],'notice_status':notice[0] if notice else 'not_sent','paid':paid,'received':received,'refunded':refunded,'balance':0 if r[5]=='cancelled' else r[4]-paid,'refunds':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3],'reason':p[4]} for p in refunds],'payments':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3]} for p in payments]}
 def record_manual_payment(c,data):
     if not isinstance(data,dict) or set(data)!={'reference','amount','method','payment_key'}:raise ValueError('Invalid payment')
     ref=data['reference'];amount=data['amount'];method=data['method'];key=data['payment_key']
@@ -427,15 +451,21 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as c: zones=list_delivery_zones(c)
                 return self.send(200,{'zones':zones})
             except Exception:return self.send(503,{'error':'Delivery settings unavailable'})
-        if path=='/api/customer/orders':
+        if path in ('/api/customer/orders','/api/customer/order-invoice'):
             try:
                 with db() as c:
                     uid=self.pilot_customer_id(c)
                     if not uid:return self.send(401,{'error':'Sign in required'})
-                    email=execute(c,'SELECT email FROM customers WHERE id=?',(uid,)).fetchone()[0]
-                    # The private account must not automatically inherit guest inquiries.
-                    rows=execute(c,'SELECT o.reference,o.request_reference,o.created_at,o.snapshot,o.total,o.status,o.tax,o.delivery FROM commercial_orders o JOIN verified_order_links l ON l.order_reference=o.reference WHERE l.customer_id=? ORDER BY o.created_at DESC LIMIT 100',(uid,)).fetchall()
+                    ref=None
+                    if path.endswith('order-invoice'):
+                        ref=parse_qs(urlsplit(self.path).query).get('reference',[''])[0]
+                        if not re.fullmatch(r'ORD-[A-Za-z0-9_-]{16}',ref):return self.send(404,{'error':'Order not found'})
+                    rows=customer_order_rows(c,uid,ref)
                     orders=[order_details(c,r) for r in rows]
+                if ref:
+                    if not orders:return self.send(404,{'error':'Order not found'})
+                    from order_invoice import invoice_pdf
+                    return self.send(200,invoice_pdf(orders[0]),'application/pdf')
                 return self.send(200,{'orders':orders})
             except Exception:return self.send(503,{'error':'Orders unavailable'})
         if path=='/api/owner/orders':
@@ -538,7 +568,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0<length<=2048:raise ValueError('Invalid request')
                 data=json.loads(self.rfile.read(length));ref=None
                 with db() as c:
-                    if path.endswith('order-confirm'):ref=confirm_commercial_order(c,data)
+                    if path.endswith('order-confirm'):
+                        ref=confirm_commercial_order(c,data)
+                        notice,order=prepare_order_notice(c,ref)
                     elif path.endswith('order-payment'):record_manual_payment(c,data)
                     elif path.endswith('order-refund'):record_manual_refund(c,data)
                     elif path.endswith('order-link'):
@@ -551,20 +583,11 @@ class Handler(BaseHTTPRequestHandler):
                         execute(c,'INSERT INTO verified_order_links VALUES (?,?) ON CONFLICT(order_reference) DO NOTHING',(data['reference'],user[0]))
                     elif path.endswith('order-email'):
                         if not isinstance(data,dict) or set(data)!={'reference'}:raise ValueError('Invalid email request')
-                        row=execute(c,'SELECT reference,request_reference,created_at,snapshot,total,status,tax,delivery FROM commercial_orders WHERE reference=?'+(' FOR UPDATE' if DB_URL else ''),(data['reference'],)).fetchone()
-                        if not row:raise ValueError('Order not found')
-                        latest=execute(c,'SELECT MAX(created_at) FROM order_notices WHERE order_reference=?',(data['reference'],)).fetchone()[0]
-                        if latest and time.time()-latest<60:raise ValueError('Wait one minute before resending')
-                        order=order_details(c,row)
-                        notice=secrets.token_urlsafe(18)
-                        execute(c,"INSERT INTO order_notices VALUES (?,?,?,'pending')",(notice,order['reference'],int(time.time())))
+                        notice,order=prepare_order_notice(c,data['reference'])
                     else:change_order_status(c,data)
-                if path.endswith('order-email'):
-                    status='failed'
-                    try:accounts.send_order_invoice(order);status='accepted'
-                    except Exception:pass
-                    with db() as c:execute(c,'UPDATE order_notices SET status=? WHERE reference=?',(status,notice))
-                    return self.send(200,{'ok':True,'email_status':status})
+                if path.endswith(('order-email','order-confirm')):
+                    status=deliver_order_notice(notice,order)
+                    return self.send(200,{'ok':True,'reference':ref,'email_status':status})
                 return self.send(200,{'ok':True,'reference':ref})
             except ValueError as e:return self.send(400,{'error':str(e)})
             except Exception:return self.send(503,{'error':'Order operation failed; refresh before retrying'})

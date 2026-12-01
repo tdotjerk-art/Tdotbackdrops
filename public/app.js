@@ -240,10 +240,21 @@ el('commercial-form').onsubmit=async e=>{
  e.preventDefault();const f=e.currentTarget,b=el('request-button'),out=el('request-status');if(b.disabled)return;
  if(!cart.size){out.textContent='Add equipment to your quote first.';return}
  const quotation={mode:el('mode').value,event_date:el('date').value||null,fulfilment:el('fulfilment').value,postal_code:el('deliveryPostal').value,items:Array.from(cart,([id,qty])=>({id,qty,colour:chosenColours.get(id)||'001'}))};
- const data={name:f.elements.name.value,email:f.elements.email.value,consent:f.elements.consent.checked,quotation,...(quotation.fulfilment==='pickup'?{pickup_date:el('pickupDate').value,pickup_window:el('pickupWindow').value}:{})};
+ const data={name:f.elements.name.value,email:f.elements.email.value,payment_preference:f.elements.payment_preference.value,consent:f.elements.consent.checked,quotation,...(quotation.fulfilment==='pickup'?{pickup_date:el('pickupDate').value,pickup_window:el('pickupWindow').value}:{})};
  const signature=JSON.stringify(data);if(signature!==commercialSignature){commercialKey=crypto.randomUUID();commercialSignature=signature}data.request_key=commercialKey;
  b.disabled=true;out.textContent='Sending your quotation request…';
  try{const r=await fetch('/api/quote-request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const d=await r.json();if(!r.ok)throw Error(d.error);out.textContent=d.status==='already_received'?'This request was already received. Please do not submit it again.':'Request received — '+d.reference+' · '+money(d.subtotal)+' equipment subtotal. '+(Number.isInteger(d.delivery_fee)?'Estimated delivery fee '+money(d.delivery_fee)+'. ':'Delivery fee not included. ')+'We will contact you to confirm details. No payment or reservation has been made.';b.textContent='✓ Request received';b.classList.add('quote-added');}
  catch(err){out.textContent=err.message||'Unable to send. Please try again.';b.disabled=false}
 };
-el('commercial-form').addEventListener('input',()=>{const b=el('request-button');b.disabled=false;b.textContent='Send quotation request';b.classList.remove('quote-added')});
+el('commercial-form').addEventListener('input',()=>{const b=el('request-button');b.disabled=false;b.textContent='Submit order request';b.classList.remove('quote-added')});
+
+function updateCheckoutReview(){
+ const root=el('checkout-review');root.replaceChildren();
+ if(!cart.size){root.append(node('p','Choose equipment above to begin your order.'));return}
+ const mode=el('mode').value;root.append(node('p',mode==='rental'?'One-day rental · '+(el('date').value||'Choose event date'):'Purchase'));
+ for(const [id,qty] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const colour=colours.find(c=>c[0]===(chosenColours.get(id)||'001'));root.append(node('p',p.name+' × '+qty+' · '+(colour?colour[1]:'White')))}
+ root.append(node('p','Final total including applicable tax and delivery will be confirmed before payment.'));
+}
+new MutationObserver(updateCheckoutReview).observe(el('items'),{childList:true,subtree:true});
+for(const id of ['mode','date','fulfilment'])el(id).addEventListener('change',updateCheckoutReview);
+updateCheckoutReview();

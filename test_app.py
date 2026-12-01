@@ -373,3 +373,30 @@ class RefundTests(unittest.TestCase):
                 self.assertEqual(o['refunded'],5000)
                 self.assertEqual(o['balance'],0)
                 self.assertEqual(app.available_inventory(c,'2099-01-01')['BP02-L'],1)
+
+class CheckoutNoticeTests(unittest.TestCase):
+    def test_checkout_notice_and_customer_isolation(self):
+        import app,tempfile,os
+        with tempfile.TemporaryDirectory() as folder,patch('app.DB_URL',''),patch('app.SQLITE_PATH',os.path.join(folder,'test.sqlite')):
+            app.init()
+            data={'name':'Test Customer','email':'test@example.com','consent':True,'request_key':'checkout-order-request-123456789','payment_preference':'etransfer','quotation':{'mode':'sale','items':[{'id':'BP02-L','qty':1,'colour':'002'}]}}
+            with app.db() as c:
+                r=app.commercial_request(c,data)
+                self.assertEqual(r['quotation']['payment_preference'],'etransfer')
+            with app.db() as c:
+                ref=app.confirm_commercial_order(c,{'reference':r['reference'],'delivery':0,'tax':0,'agreed':True})
+                notice,order=app.prepare_order_notice(c,ref)
+                self.assertEqual(order['reference'],ref)
+                self.assertEqual(app.customer_order_rows(c,'unrelated-customer'),[])
+            with patch('app.accounts.send_order_invoice') as sender:
+                self.assertEqual(app.deliver_order_notice(notice,order),'accepted')
+                sender.assert_called_once_with(order)
+            with app.db() as c:
+                self.assertEqual(app.commercial_orders(c)[0]['notice_status'],'accepted')
+                with self.assertRaises(ValueError):app.prepare_order_notice(c,ref)
+            with app.db() as c:
+                app.execute(c,'INSERT INTO customers VALUES (?,?,?,?)',('verified-test','test@example.com','unused',0))
+                app.execute(c,'INSERT INTO customer_verified VALUES (?)',('verified-test',))
+                app.execute(c,'INSERT INTO verified_order_links VALUES (?,?)',(ref,'verified-test'))
+                self.assertEqual(len(app.customer_order_rows(c,'verified-test',ref)),1)
+                self.assertEqual(app.customer_order_rows(c,'other-customer',ref),[])

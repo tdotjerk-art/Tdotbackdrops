@@ -155,7 +155,7 @@ def send_order_invoice(order):
     if not email_configured():raise RuntimeError('Email not configured')
     sender=normalize_email(os.environ['BREVO_SENDER_EMAIL'])
     recipient=normalize_email(order['email'])
-    text='T Dot Backdrops invoice '+order['reference']+'\nOrder status: '+order['status']+'\nTotal CAD $'+format(order['total']/100,'.2f')+'\nNet payments CAD $'+format(order['paid']/100,'.2f')+'\nBalance CAD $'+format(order['balance']/100,'.2f')+'\nPlease see attached invoice. Contact '+sender+' with questions.'
+    text='T Dot Backdrops invoice '+order['reference']+'\nOrder status: '+order['status']+'\nTotal CAD $'+format(order['total']/100,'.2f')+'\nNet payments CAD $'+format(order['paid']/100,'.2f')+'\nBalance CAD $'+format(order['balance']/100,'.2f')+'\nPlease see attached invoice. No online payment has been taken. Contact '+sender+' to arrange payment using the agreed method and confirm pickup or delivery. Do not send card or bank details by email.'
     payload={'sender':{'name':'T Dot Backdrops','email':sender},'to':[{'email':recipient}],'subject':'T Dot Backdrops invoice '+order['reference'],'textContent':text,'attachment':[{'content':base64.b64encode(invoice_pdf(order)).decode('ascii'),'name':order['reference']+'.pdf'}]}
     req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
     with urlopen(req,timeout=10) as response:
