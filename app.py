@@ -339,6 +339,12 @@ def gallery_preview(filename):
         image.convert('RGB').save(output, 'WEBP', quality=82, method=3)
         return output.getvalue()
 
+def public_index_origin():
+    origin=os.environ.get('PUBLIC_ORIGIN','https://tdotbackdrops-test-f87y.onrender.com').rstrip('/')
+    if not re.fullmatch(r'https://[A-Za-z0-9.-]+',origin):return 'https://tdotbackdrops-test-f87y.onrender.com'
+    return origin
+def private_index_path(path):
+    return path in ('/owner','/account','/health') or path.startswith('/api/')
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         self.request.settimeout(15)
@@ -349,8 +355,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(body)))
         self.send_header('Cache-Control',cache); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','no-referrer')
         self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+        self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=()')
+        self.send_header('Strict-Transport-Security','max-age=31536000')
+        if private_index_path(urlsplit(self.path).path):self.send_header('X-Robots-Tag','noindex, nofollow, noarchive')
         if cookie: self.send_header('Set-Cookie',cookie)
-        self.end_headers(); self.wfile.write(body)
+        self.end_headers()
+        if self.command!='HEAD':self.wfile.write(body)
+    def do_HEAD(self):
+        path=urlsplit(self.path).path
+        if path in ('/','/policies','/account','/owner','/robots.txt','/sitemap.xml','/style.css','/health'):return self.do_GET()
+        return self.send(405,{'error':'Method not allowed'})
     def customer_token(self):
         try:
             jar=SimpleCookie(self.headers.get('Cookie',''))
@@ -410,6 +424,13 @@ class Handler(BaseHTTPRequestHandler):
         finally:AUTH_WORK.release()
     def do_GET(self):
         path=urlsplit(self.path).path
+        if path=='/robots.txt':
+            body='User-agent: *\nDisallow: /api/\nDisallow: /health\nSitemap: '+public_index_origin()+'/sitemap.xml\n'
+            return self.send(200,body.encode(),'text/plain; charset=utf-8')
+        if path=='/sitemap.xml':
+            origin=public_index_origin()
+            body='<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+''.join('<url><loc>'+origin+p+'</loc></url>' for p in ('/','/policies'))+'</urlset>'
+            return self.send(200,body.encode(),'application/xml; charset=utf-8')
         if path=='/api/customer/quote-pdf':
             try:
                 ref=parse_qs(urlsplit(self.path).query).get('reference',[''])[0]

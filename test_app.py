@@ -400,3 +400,15 @@ class CheckoutNoticeTests(unittest.TestCase):
                 app.execute(c,'INSERT INTO verified_order_links VALUES (?,?)',(ref,'verified-test'))
                 self.assertEqual(len(app.customer_order_rows(c,'verified-test',ref)),1)
                 self.assertEqual(app.customer_order_rows(c,'other-customer',ref),[])
+
+class LaunchSecurityTests(unittest.TestCase):
+    def test_public_origin_and_private_indexing(self):
+        import app
+        with patch.dict('os.environ',{'PUBLIC_ORIGIN':'https://tdotbackdrops.ca/'}):
+            self.assertEqual(app.public_index_origin(),'https://tdotbackdrops.ca')
+        with patch.dict('os.environ',{'PUBLIC_ORIGIN':'https://evil.example/<script>'}):
+            self.assertEqual(app.public_index_origin(),'https://tdotbackdrops-test-f87y.onrender.com')
+        for p in ('/owner','/account','/api/customer/order-invoice','/health'):
+            self.assertTrue(app.private_index_path(p))
+        for p in ('/','/policies','/sitemap.xml'):
+            self.assertFalse(app.private_index_path(p))
