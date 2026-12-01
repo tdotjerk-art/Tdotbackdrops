@@ -115,3 +115,53 @@ function initEventPlanner(){
  const file=el('design-inspiration');file.onchange=()=>{const f=file.files[0];const out=el('inspiration-status');if(!f){out.textContent='';return}if(!['image/jpeg','image/png','image/webp'].includes(f.type)||f.size>10*1024*1024){file.value='';out.textContent='Choose a JPG, PNG or WebP image under 10 MB.';return}out.textContent='Selected locally: '+f.name+'. This image has not been uploaded or sent.'};
 }
 initEventPlanner();
+
+/* Monthly rental date picker. Availability is checked only for a selected date. */
+function initRentalCalendar(){
+ const input=el('planner-date'), result=el('planner-result'), cartDate=el('date');
+ if(!input||!result||!cartDate)return;
+ const iso=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+ const today=()=>iso(new Date());
+ let month=new Date();month=new Date(month.getFullYear(),month.getMonth(),1,12);
+ input.min=today();cartDate.min=today();
+ const panel=node('div','','rental-calendar');panel.setAttribute('aria-label','Rental calendar');
+ const controls=node('div','','calendar-controls'),prev=node('button','Previous'),next=node('button','Next'),title=node('strong');
+ prev.type=next.type='button';title.setAttribute('aria-live','polite');controls.append(prev,title,next);
+ const grid=node('div','','calendar-grid'),hint=node('p','Select a date to check the stock of items in your estimate. Dates are not confirmed bookings.','calendar-hint');
+ panel.append(controls,grid,hint);input.closest('label').after(panel);
+ const apply=el('planner-apply');apply.textContent='Check availability and update estimate';
+ const intro=el('event-planner').querySelector('p');intro.textContent='Choose your event date, add equipment to your estimate and check configured inventory. All reservations require separate confirmation.';
+ let checkedVersion=0;
+ function invalidate(){checkedVersion++;result.textContent='Availability not checked for the current selection. Select Check availability to update.'}
+ function draw(){
+  title.textContent=new Intl.DateTimeFormat('en-CA',{month:'long',year:'numeric'}).format(month);
+  prev.disabled=iso(month).slice(0,7)<=today().slice(0,7);
+  grid.replaceChildren();
+  for(const day of ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'])grid.append(node('span',day,'calendar-weekday'));
+  for(let i=0;i<month.getDay();i++)grid.append(node('span','','calendar-blank'));
+  const days=new Date(month.getFullYear(),month.getMonth()+1,0,12).getDate();
+  for(let i=1;i<=days;i++){
+   const d=new Date(month.getFullYear(),month.getMonth(),i,12),value=iso(d),b=node('button',String(i),'calendar-day');
+   b.type='button';b.disabled=value<today();b.setAttribute('aria-label',new Intl.DateTimeFormat('en-CA',{dateStyle:'full'}).format(d));b.setAttribute('aria-pressed',String(value===input.value));
+   b.onclick=()=>{input.value=value;cartDate.value=value;el('mode').value='rental';renderCart();draw();apply.click();};grid.append(b);
+  }
+ }
+ prev.onclick=()=>{if(!prev.disabled){month=new Date(month.getFullYear(),month.getMonth()-1,1,12);draw()}};
+ next.onclick=()=>{month=new Date(month.getFullYear(),month.getMonth()+1,1,12);draw()};
+ function sync(source,target){if(source.value){const d=new Date(source.value+'T12:00:00');if(Number.isFinite(d.getTime()))month=new Date(d.getFullYear(),d.getMonth(),1,12)}target.value=source.value;invalidate();draw()}
+ input.addEventListener('change',()=>sync(input,cartDate));
+ cartDate.addEventListener('change',()=>sync(cartDate,input));
+ // Discard outdated checks when the cart changes; no stock is held by this page.
+ const original=apply.onclick;
+ apply.onclick=async()=>{
+  const version=++checkedVersion, selected=input.value, signature=JSON.stringify(Array.from(cart));
+  await original();
+  if(version!==checkedVersion||selected!==input.value||signature!==JSON.stringify(Array.from(cart)))invalidate();
+ };
+ let previous=JSON.stringify(Array.from(cart));
+ const observer=new MutationObserver(()=>{const current=JSON.stringify(Array.from(cart));if(current!==previous){previous=current;invalidate()}});
+ observer.observe(el('items'),{childList:true});
+ el('mode').addEventListener('change',invalidate);
+ draw();
+}
+initRentalCalendar();
