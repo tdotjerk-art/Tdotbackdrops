@@ -230,7 +230,7 @@ class CustomerHistoryTests(unittest.TestCase):
         c=sqlite3.connect(':memory:')
         self.addCleanup(c.close)
         with patch('app.DB_URL',''):
-            c.executescript("CREATE TABLE test_quotes(id TEXT,mode TEXT,items TEXT,total INTEGER,event_date TEXT,created_at TEXT);CREATE TABLE customer_quote_links(reference TEXT,customer_id TEXT);CREATE TABLE customer_pilot_links(reference TEXT,customer_id TEXT);CREATE TABLE pilot_cancel_requests(reference TEXT PRIMARY KEY,created_at INTEGER);")
+            c.executescript("CREATE TABLE test_quotes(id TEXT,mode TEXT,items TEXT,total INTEGER,event_date TEXT,created_at TEXT);CREATE TABLE customer_quote_links(reference TEXT,customer_id TEXT);CREATE TABLE customer_pilot_links(reference TEXT,customer_id TEXT);CREATE TABLE pilot_cancel_requests(reference TEXT PRIMARY KEY,created_at INTEGER);CREATE TABLE pilot_quote_uses(quote_reference TEXT PRIMARY KEY,reservation_reference TEXT);CREATE TABLE quote_fulfilment(reference TEXT PRIMARY KEY,method TEXT,postal_code TEXT);")
             init_inventory(c)
             c.execute("INSERT INTO rental_pilot VALUES ('TEST-x','2099-01-01','[]',4500,'active',1)")
             c.execute("INSERT INTO customer_pilot_links VALUES ('TEST-x','a')")
@@ -269,3 +269,30 @@ class FulfilmentTests(unittest.TestCase):
         self.assertIsNone(fulfilment({'fulfilment':'delivery','postal_code':'M6R 2K3'})['delivery_fee'])
         self.assertEqual(fulfilment({'fulfilment':'pickup'})['delivery_fee'],0)
         with self.assertRaises(ValueError):fulfilment({'fulfilment':'delivery','postal_code':'invalid'})
+
+class SavedQuoteFlowTests(unittest.TestCase):
+    def test_saved_quote_to_reservation(self):
+        import app,json,tempfile,os
+        with tempfile.TemporaryDirectory() as folder, patch('app.DB_URL',''), patch('app.SQLITE_PATH',os.path.join(folder,'test.sqlite')):
+            app.init()
+            data={'mode':'rental','event_date':'2099-01-01','items':[{'id':'BP02-L','qty':1,'colour':'002'}]}
+            q=app.quote(data)
+            with app.db() as c:
+                app.execute(c,"INSERT INTO customers VALUES ('a','a@example.com','dummy',1)")
+                app.execute(c,"INSERT INTO customers VALUES ('b','b@example.com','dummy',1)")
+                app.execute(c,"INSERT INTO rental_inventory VALUES ('BP02-L',2)")
+                app.execute(c,"INSERT INTO test_quotes VALUES (?,?,?,?,?,?)",('q','1','rental',json.dumps(q['items']),q['subtotal'],q['event_date']))
+                app.execute(c,"INSERT INTO customer_quote_links VALUES ('q','a')")
+            with self.assertRaises(ValueError):
+                with app.db() as c:app.reserve_saved_quote(c,'b','q')
+            with app.db() as c:r=app.reserve_saved_quote(c,'a','q')
+            self.assertEqual(r['subtotal'],10499)
+            with self.assertRaises(ValueError):
+                with app.db() as c:app.reserve_saved_quote(c,'a','q')
+            with app.db() as c:
+                self.assertEqual(app.customer_history(c,'a')['quotes'][0]['reservation_reference'],r['reference'])
+                self.assertEqual(app.customer_history(c,'b')['reservations'],[])
+                self.assertEqual(app.available_inventory(c,'2099-01-01')['BP02-L'],2)
+                app.request_pilot_cancellation(c,'a',r['reference'])
+            with app.db() as c:app.pilot_cancel(c,r['reference'])
+            with app.db() as c:self.assertEqual(app.customer_history(c,'a')['reservations'][0]['status'],'cancelled')

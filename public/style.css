@@ -82,3 +82,11 @@ button.quote-added:disabled{background:#21483f;color:#fff;border-color:#21483f;o
 .quick-colour small{font-size:10px;font-weight:600}
 .extra-colours{font-size:13px}.extra-colours>summary{cursor:pointer;color:#72512e;font-weight:650;padding:8px 0}
 #products{align-items:start}
+
+/* Mobile controls and private account history */
+#my-reservations,#my-quotes{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))}
+#my-reservations .product,#my-quotes .product,#pilot-records .product{min-width:0;overflow-wrap:anywhere}
+#my-reservations button,#my-quotes button,#pilot-form button,.quick-colour{min-height:44px}
+#my-reservations button,#my-quotes button{margin:5px 5px 5px 0;white-space:normal}
+#profile select,#profile input,#panel select,#panel input:not([type=checkbox]){max-width:100%;min-width:0}
+@media(max-width:600px){#my-reservations button,#my-quotes button{display:block;width:100%}.line{overflow-wrap:anywhere}#cart select,#cart input:not([type=number]){width:100%;max-width:100%}#cart #submit{width:100%;min-height:48px}}

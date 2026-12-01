@@ -109,9 +109,9 @@ def allocate_rental(c,data):
     return ref
 
 
-def pilot_reserve(c,data):
-    # Owner-only test records; never consume public inventory.
-    if not DB_URL: execute(c,'BEGIN IMMEDIATE')
+def pilot_reserve(c,data,transaction_started=False):
+    # Private test records; never consume public inventory.
+    if not DB_URL and not transaction_started: execute(c,'BEGIN IMMEDIATE')
     result=quote(data,current_products(c))
     if result['mode']!='rental': raise ValueError('Rental required')
     items=sorted(result['items'],key=lambda item:item['id'])
@@ -137,10 +137,25 @@ def pilot_list(c):
     rows=execute(c,'SELECT reference,event_date,items,subtotal,status FROM rental_pilot ORDER BY created_at DESC LIMIT 100').fetchall()
     return [{'reference':r[0],'event_date':r[1],'items':json.loads(r[2]),'subtotal':r[3],'status':r[4]} for r in rows]
 
+def reserve_saved_quote(c,uid,ref):
+    if not isinstance(ref,str) or not 1<=len(ref)<=64:raise ValueError('Invalid reference')
+    if not DB_URL:execute(c,'BEGIN IMMEDIATE')
+    row=execute(c,'SELECT q.mode,q.items,q.event_date,q.total FROM test_quotes q JOIN customer_quote_links l ON l.reference=q.id WHERE q.id=? AND l.customer_id=?'+(' FOR UPDATE OF q' if DB_URL else ''),(ref,uid)).fetchone()
+    if not row or row[0]!='rental':raise ValueError('Rental quotation required')
+    if execute(c,'SELECT reservation_reference FROM pilot_quote_uses WHERE quote_reference=?',(ref,)).fetchone():raise ValueError('This quotation has already been used; create a new estimate')
+    data={'mode':'rental','event_date':row[2],'items':[{'id':i['id'],'qty':i['qty'],'colour':i['colour']} for i in json.loads(row[1])]}
+    current=quote(data,current_products(c))
+    if current['subtotal']!=row[3]:raise ValueError('Price changed; create a new estimate before reserving')
+    result=pilot_reserve(c,data,transaction_started=True)
+    if result['subtotal']!=row[3]:raise ValueError('Price changed; create a new estimate before reserving')
+    execute(c,'INSERT INTO customer_pilot_links VALUES (?,?)',(result['reference'],uid))
+    execute(c,'INSERT INTO pilot_quote_uses VALUES (?,?)',(ref,result['reference']))
+    return result
+
 def customer_history(c,uid):
-    quotes=execute(c,'SELECT q.id,q.mode,q.items,q.total,q.event_date FROM test_quotes q JOIN customer_quote_links l ON q.id=l.reference WHERE l.customer_id=? ORDER BY q.created_at DESC LIMIT 100',(uid,)).fetchall()
+    quotes=execute(c,'SELECT q.id,q.mode,q.items,q.total,q.event_date,u.reservation_reference,f.method,f.postal_code FROM test_quotes q JOIN customer_quote_links l ON q.id=l.reference LEFT JOIN pilot_quote_uses u ON u.quote_reference=q.id LEFT JOIN quote_fulfilment f ON f.reference=q.id WHERE l.customer_id=? ORDER BY q.created_at DESC LIMIT 100',(uid,)).fetchall()
     reservations=execute(c,'SELECT p.reference,p.event_date,p.items,p.subtotal,p.status,CASE WHEN x.reference IS NULL THEN 0 ELSE 1 END FROM rental_pilot p JOIN customer_pilot_links l ON p.reference=l.reference LEFT JOIN pilot_cancel_requests x ON p.reference=x.reference WHERE l.customer_id=? ORDER BY p.created_at DESC LIMIT 100',(uid,)).fetchall()
-    return {'quotes':[{'reference':r[0],'mode':r[1],'items':json.loads(r[2]),'subtotal':r[3],'event_date':r[4]} for r in quotes],'reservations':[{'reference':r[0],'event_date':r[1],'items':json.loads(r[2]),'subtotal':r[3],'status':r[4],'cancellation_requested':bool(r[5])} for r in reservations],'test_only':True}
+    return {'quotes':[{'reference':r[0],'mode':r[1],'items':json.loads(r[2]),'subtotal':r[3],'event_date':r[4],'reservation_reference':r[5],'fulfilment':{'method':r[6] or 'undecided','postal_code':r[7]}} for r in quotes],'reservations':[{'reference':r[0],'event_date':r[1],'items':json.loads(r[2]),'subtotal':r[3],'status':r[4],'cancellation_requested':bool(r[5])} for r in reservations],'test_only':True}
 def request_pilot_cancellation(c,uid,ref):
     if not isinstance(ref,str) or len(ref)>64:raise ValueError('Invalid reference')
     row=execute(c,"SELECT p.reference FROM rental_pilot p JOIN customer_pilot_links l ON p.reference=l.reference WHERE p.reference=? AND l.customer_id=? AND p.status='active'",(ref,uid)).fetchone()
@@ -286,7 +301,7 @@ class Handler(BaseHTTPRequestHandler):
                     priced=current_products(c)
                     stock=dict(execute(c,'SELECT product_id,quantity FROM rental_inventory').fetchall())
                     bookings=execute(c,'SELECT reference,product_id,event_date,quantity FROM rental_allocations WHERE event_date>=? ORDER BY event_date LIMIT 200',(date.today().isoformat(),)).fetchall()
-                    estimates=execute(c,'SELECT id,mode,total,event_date FROM test_quotes ORDER BY created_at DESC LIMIT 50').fetchall()
+                    estimates=execute(c,"SELECT q.id,q.mode,q.total,q.event_date,COALESCE(f.method,'undecided'),f.postal_code FROM test_quotes q LEFT JOIN quote_fulfilment f ON q.id=f.reference ORDER BY q.created_at DESC LIMIT 50").fetchall()
                 return self.send(200,{'inventory':[{'id':p['id'],'name':p['name'],'quantity':stock.get(p['id']),'sale':p['sale'],'rental':p['rental']} for p in priced],'allocations':bookings,'estimates':estimates})
             except Exception: return self.send(503,{'error':'Owner data unavailable'})
         if path=='/api/catalogue':
@@ -338,15 +353,12 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as c:
                     uid=self.pilot_customer_id(c)
                     if not uid:return self.send(401,{'error':'Sign in required'})
-                    row=execute(c,'SELECT q.mode,q.items,q.event_date FROM test_quotes q JOIN customer_quote_links l ON l.reference=q.id WHERE q.id=? AND l.customer_id=?',(data['reference'],uid)).fetchone()
-                    if not row or row[0]!='rental':raise ValueError('Rental quotation required')
-                    result=pilot_reserve(c,{'mode':'rental','event_date':row[2],'items':[{'id':i['id'],'qty':i['qty'],'colour':i['colour']} for i in json.loads(row[1])]})
-                    execute(c,'INSERT INTO customer_pilot_links VALUES (?,?)',(result['reference'],uid))
-                    execute(c,'INSERT INTO pilot_quote_uses VALUES (?,?)',(data['reference'],result['reference']))
+                    result=reserve_saved_quote(c,uid,data['reference'])
                 try:accounts.send_reservation_test_email(result);result['email_status']='accepted'
                 except Exception:result['email_status']='failed'
                 return self.send(201,result)
-            except (ValueError,TypeError):return self.send(400,{'error':'Invalid rental quote or insufficient test availability'})
+            except ValueError as e:return self.send(400,{'error':str(e) if str(e) in ('Rental quotation required','This quotation has already been used; create a new estimate','Price changed; create a new estimate before reserving','Insufficient test availability','Stock not configured','Choose a future event date') else 'Invalid rental quote'})
+            except TypeError:return self.send(400,{'error':'Invalid rental quote'})
             except Exception:return self.send(409,{'error':'Test reservation could not be created; check your history before retrying'})
         if path=='/api/customer/cancellation-request':
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
