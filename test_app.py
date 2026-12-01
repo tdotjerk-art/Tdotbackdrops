@@ -352,3 +352,24 @@ class CommercialOrderTests(unittest.TestCase):
                 self.assertTrue(invoice_pdf(o).startswith(b'%PDF-'))
             with self.assertRaises(ValueError):
                 with app.db() as c:app.change_order_status(c,{'reference':ref,'status':'cancelled'})
+
+class RefundTests(unittest.TestCase):
+    def test_refund_then_cancel(self):
+        import app,tempfile,os
+        with tempfile.TemporaryDirectory() as folder,patch('app.DB_URL',''),patch('app.SQLITE_PATH',os.path.join(folder,'test.sqlite')):
+            app.init()
+            data={'name':'Test Customer','email':'test@example.com','consent':True,'request_key':'refund-order-request-123456789','quotation':{'mode':'rental','event_date':'2099-01-01','items':[{'id':'BP02-L','qty':1,'colour':'002'}]}}
+            with app.db() as c:
+                app.execute(c,"INSERT INTO rental_inventory VALUES ('BP02-L',1)")
+                r=app.commercial_request(c,data)
+            with app.db() as c:ref=app.confirm_commercial_order(c,{'reference':r['reference'],'delivery':0,'tax':0,'agreed':True})
+            with app.db() as c:app.record_manual_payment(c,{'reference':ref,'amount':5000,'method':'cash','payment_key':'refund-payment-123456789'})
+            refund={'reference':ref,'amount':5000,'method':'cash','reason':'Customer cancellation','refund_key':'refund-key-test-123456789'}
+            with app.db() as c:app.record_manual_refund(c,refund)
+            with app.db() as c:app.record_manual_refund(c,refund)
+            with app.db() as c:app.change_order_status(c,{'reference':ref,'status':'cancelled'})
+            with app.db() as c:
+                o=app.commercial_orders(c)[0]
+                self.assertEqual(o['refunded'],5000)
+                self.assertEqual(o['balance'],0)
+                self.assertEqual(app.available_inventory(c,'2099-01-01')['BP02-L'],1)
