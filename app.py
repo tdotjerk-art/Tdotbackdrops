@@ -184,10 +184,27 @@ def save_delivery_zone(c,data):
     execute(c,'INSERT INTO delivery_zones VALUES (?,?,?,?,?) ON CONFLICT(prefix) DO UPDATE SET label=excluded.label,sale_fee=excluded.sale_fee,rental_fee=excluded.rental_fee,enabled=excluded.enabled',(prefix,label.strip(),data['sale_fee'],data['rental_fee'],int(data['enabled'])))
 def list_delivery_zones(c):
     return [{'prefix':r[0],'label':r[1],'sale_fee':r[2],'rental_fee':r[3],'enabled':bool(r[4])} for r in execute(c,'SELECT prefix,label,sale_fee,rental_fee,enabled FROM delivery_zones ORDER BY prefix').fetchall()]
+def private_route_estimate(postal):
+    origin=os.environ.get('DELIVERY_DISPATCH_ADDRESS','')
+    key=os.environ.get('GOOGLE_ROUTES_API_KEY','')
+    if not origin or not key:return None
+    # Never return the origin, route geometry, API key or upstream error to the client.
+    from urllib.request import Request,urlopen
+    payload={'origin':{'address':origin},'destination':{'address':postal+', Canada'},'travelMode':'DRIVE','routingPreference':'TRAFFIC_UNAWARE'}
+    req=Request('https://routes.googleapis.com/directions/v2:computeRoutes',data=json.dumps(payload).encode(),headers={'Content-Type':'application/json','X-Goog-Api-Key':key,'X-Goog-FieldMask':'routes.distanceMeters,routes.duration'},method='POST')
+    try:
+        with urlopen(req,timeout=5) as response: data=json.load(response)
+        route=data['routes'][0];meters=route['distanceMeters'];duration=route['duration']
+        if type(meters) is not int or not 0<=meters<=2000000 or not isinstance(duration,str) or not re.fullmatch(r'[0-9]+(?:\.[0-9]+)?s',duration):return None
+        return {'distance_km':round(meters/1000,2),'estimated_minutes':max(1,int(float(duration[:-1])/60+0.5)),'delivery_fee':indicative_delivery_fee(meters/1000),'zone':'Estimated driving distance','distance_basis':'postal_code_approximate'}
+    except Exception:return None
+
 def delivery_price(c,method,postal,mode):
     if mode not in ('sale','rental'):raise ValueError('Invalid mode')
     f=fulfilment({'fulfilment':method,'postal_code':postal})
     if method=='delivery':
+        route=private_route_estimate(f['postal_code'])
+        if route:return {**f,**route}
         row=execute(c,'SELECT label,sale_fee,rental_fee FROM delivery_zones WHERE prefix=? AND enabled=1',(f['postal_code'][:3],)).fetchone()
         if row:f.update({'zone':row[0],'delivery_fee':row[1] if mode=='sale' else row[2]})
     return f
@@ -468,6 +485,12 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 params=parse_qs(urlsplit(self.path).query)
                 mode=params.get('mode',[''])[0];postal=params.get('postal',[''])[0]
+                with MUTEX:
+                    now=time.monotonic()
+                    key='route-global'
+                    recent=[t for t in RATE.get(key,[]) if now-t<60]
+                    if len(recent)>=10:return self.send(429,{'error':'Delivery lookup busy; request a manual quote'})
+                    RATE[key]=recent+[now]
                 with db() as c: result=delivery_price(c,'delivery',postal,mode)
                 return self.send(200,result)
             except ValueError:return self.send(400,{'error':'Enter a valid Canadian postal code'})

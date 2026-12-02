@@ -419,3 +419,17 @@ class ApprovedRateTests(unittest.TestCase):
         for km,fee in [(0,4999),(10,4999),(10.01,7999),(20,7999),(20.01,10999),(30,10999),(30.01,None),(-1,None)]:
             self.assertEqual(indicative_delivery_fee(km),fee)
         self.assertEqual(rental_deposit_estimate(10499),{'reservation_deposit':5250,'refundable_damage_deposit_minimum':10000})
+
+class PrivateRouteTests(unittest.TestCase):
+    def test_route_private_and_fee_boundaries(self):
+        import app, json
+        with patch.dict('os.environ',{'DELIVERY_DISPATCH_ADDRESS':'Private test origin','GOOGLE_ROUTES_API_KEY':'test-key'}):
+            with patch('urllib.request.urlopen') as send:
+                send.return_value.__enter__.return_value.read.return_value=json.dumps({'routes':[{'distanceMeters':10001,'duration':'900s'}]})
+                r=app.private_route_estimate('M6R 2K3')
+                self.assertEqual(r['delivery_fee'],7999)
+                self.assertEqual(r['estimated_minutes'],15)
+                self.assertNotIn('Private test origin',json.dumps(r))
+                self.assertNotIn('test-key',json.dumps(r))
+                send.side_effect=OSError('unavailable')
+                self.assertIsNone(app.private_route_estimate('M6R 2K3'))

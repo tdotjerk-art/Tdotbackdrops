@@ -231,7 +231,7 @@ async function syncFulfilment(){
  el('postalWrap').hidden=method!=='delivery';el('pickupPrefs').hidden=method!=='pickup';
  const out=el('fulfilmentNote');out.textContent=method==='pickup'?'Grab & Go selected — free. Location and time require confirmation.':method==='delivery'?'Enter your postal code for an estimated delivery fee.':'Delivery charges are not included.';
  if(method!=='delivery'||postal.replace(/\s/g,'').length!==6)return;
- try{const r=await fetch('/api/delivery-estimate?mode='+encodeURIComponent(mode)+'&postal='+encodeURIComponent(postal));const d=await r.json();if(v!==deliveryVersion)return;out.textContent=!r.ok?d.error:d.delivery_fee===null?'Delivery fee will be quoted separately.':'Estimated delivery fee: '+money(d.delivery_fee)+' · '+d.zone+'. Before tax; arrangements require confirmation.'}catch{if(v===deliveryVersion)out.textContent='Delivery fee will be confirmed separately.'}
+ try{const r=await fetch('/api/delivery-estimate?mode='+encodeURIComponent(mode)+'&postal='+encodeURIComponent(postal));const d=await r.json();if(v!==deliveryVersion)return;out.textContent=!r.ok?d.error:d.delivery_fee===null?(d.distance_km!=null?d.distance_km+' km — custom delivery quotation required.':'Delivery fee will be quoted separately.'):'Estimated delivery fee: '+money(d.delivery_fee)+' · '+(d.distance_km!=null?d.distance_km+' km driving, about '+d.estimated_minutes+' min (postal-code estimate)':d.zone)+'. Before tax; arrangements require confirmation.'}catch{if(v===deliveryVersion)out.textContent='Delivery fee will be confirmed separately.'}
 }
 el('fulfilment').addEventListener('change',syncFulfilment);el('deliveryPostal').addEventListener('input',syncFulfilment);el('mode').addEventListener('change',syncFulfilment);syncFulfilment();
 
