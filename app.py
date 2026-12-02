@@ -198,15 +198,27 @@ def private_route_estimate(postal,diagnostics=False):
         with urlopen('https://api.geoapify.com/v1/'+endpoint+'?'+urlencode({**params,'apiKey':key}),timeout=4) as response:
             return json.load(response)
     def geocode(text,postcode=False):
-        params={'text':text,'filter':'countrycode:ca','limit':1}
+        params={'text':text,'filter':'countrycode:ca','limit':5}
         if postcode:params['type']='postcode'
-        p=call('geocode/search',params)['features'][0]['properties']
-        if p.get('country_code')!='ca' or p.get('state_code') not in ('ON','on'):raise ValueError('Outside Ontario')
-        if postcode and str(p.get('postcode','')).replace(' ','').upper()!=text.replace(' ','').upper():raise ValueError('Postcode not matched')
-        if not postcode and (p.get('result_type')!='building' or str(p.get('housenumber',''))!=origin.split()[0]):raise ValueError('Dispatch address not matched')
-        lat,lon=p['lat'],p['lon']
-        if not (43<=lat<=45 and -81<=lon<=-78):raise ValueError('Outside regional coverage')
-        return str(lat)+','+str(lon)
+        features=call('geocode/search',params).get('features',[])
+        for feature in features:
+            p=feature.get('properties',{})
+            province=str(p.get('state_code','')).upper()
+            state=str(p.get('state','')).casefold()
+            if p.get('country_code')!='ca' or not (province=='ON' or state=='ontario'):continue
+            if postcode:
+                if str(p.get('postcode','')).replace(' ','').upper()!=text.replace(' ','').upper():continue
+            else:
+                # Accept exact house/street matches even when the provider classifies them as amenities or addresses.
+                if str(p.get('housenumber','')).strip()!=origin.split()[0]:continue
+                def street_normalize(s):
+                    return re.sub(r'[^a-z0-9]','',s.casefold().replace('boulevard','blvd'))
+                street=origin.split(',')[0].split(' ',1)[1]
+                if street_normalize(str(p.get('street','')))!=street_normalize(street):continue
+            lat,lon=p.get('lat'),p.get('lon')
+            if type(lat) not in (float,int) or type(lon) not in (float,int) or not (43<=lat<=45 and -81<=lon<=-78):continue
+            return str(lat)+','+str(lon)
+        raise ValueError('No sufficiently precise address match')
     try:
         stage='dispatch geocoding'
         start=geocode(origin)
@@ -218,7 +230,9 @@ def private_route_estimate(postal,diagnostics=False):
         if type(meters) not in (float,int) or type(seconds) not in (float,int) or not 0<=meters<=500000 or not 0<=seconds<=86400:return fail()
         # Do not expose coordinates, route geometry or provider errors. Round public estimates to reduce origin inference.
         return {'distance_km':round(meters/1000),'estimated_minutes':max(5,5*round(seconds/300)),'delivery_fee':indicative_delivery_fee(meters/1000),'zone':'Estimated driving distance','distance_basis':'postal_code_approximate'}
-    except Exception:return fail()
+    except Exception as exc:
+        if diagnostics:print('Delivery routing diagnostic: '+type(exc).__name__+((' HTTP '+str(exc.code)) if hasattr(exc,'code') and isinstance(exc.code,int) else ''),flush=True)
+        return fail()
 
 def delivery_price(c,method,postal,mode):
     if mode not in ('sale','rental'):raise ValueError('Invalid mode')

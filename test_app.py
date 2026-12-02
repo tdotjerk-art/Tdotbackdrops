@@ -427,8 +427,8 @@ class PrivateRouteTests(unittest.TestCase):
         def result(d):
             m=MagicMock();m.__enter__.return_value=io.StringIO(json.dumps(d));return m
         def point(**kw):return {'features':[{'properties':{'country_code':'ca','state_code':'ON','lat':43.7,'lon':-79.5,**kw}}]}
-        with patch.dict('os.environ',{'DELIVERY_DISPATCH_ADDRESS':'75 Private test origin','GEOAPIFY_API_KEY':'test-key'}):
-            with patch('urllib.request.urlopen',side_effect=[result(point(result_type='building',housenumber='75')),result(point(postcode='M6R 2K3')),result({'features':[{'properties':{'distance':10001,'time':900}}]})]):
+        with patch.dict('os.environ',{'DELIVERY_DISPATCH_ADDRESS':'75 Private Test Boulevard, Toronto, Ontario','GEOAPIFY_API_KEY':'test-key'}):
+            with patch('urllib.request.urlopen',side_effect=[result(point(result_type='amenity',housenumber='75',street='Private Test Blvd')),result(point(postcode='M6R 2K3')),result({'features':[{'properties':{'distance':10001,'time':900}}]})]):
                 r=app.private_route_estimate('M6R 2K3')
                 self.assertEqual(r['delivery_fee'],7999)
                 self.assertEqual(r['estimated_minutes'],15)
