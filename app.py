@@ -50,6 +50,7 @@ def init():
         execute(c,'CREATE TABLE IF NOT EXISTS verified_order_links (order_reference TEXT PRIMARY KEY REFERENCES commercial_orders(reference), customer_id TEXT NOT NULL REFERENCES customers(id))')
         execute(c,'CREATE TABLE IF NOT EXISTS request_pickup (reference TEXT PRIMARY KEY REFERENCES commercial_requests(reference), preferred_date TEXT NOT NULL, preferred_window TEXT NOT NULL)')
         execute(c,'CREATE TABLE IF NOT EXISTS quote_fulfilment (reference TEXT PRIMARY KEY REFERENCES test_quotes(id), method TEXT NOT NULL, postal_code TEXT)')
+        execute(c,'CREATE TABLE IF NOT EXISTS quote_delivery_estimates (reference TEXT PRIMARY KEY REFERENCES test_quotes(id), estimate TEXT NOT NULL)')
         execute(c,'CREATE TABLE IF NOT EXISTS pilot_quote_uses (quote_reference TEXT PRIMARY KEY REFERENCES test_quotes(id), reservation_reference TEXT NOT NULL REFERENCES rental_pilot(reference))')
         execute(c,'CREATE TABLE IF NOT EXISTS customer_quote_links (reference TEXT PRIMARY KEY REFERENCES test_quotes(id), customer_id TEXT NOT NULL REFERENCES customers(id))')
         execute(c,'CREATE TABLE IF NOT EXISTS customer_pilot_links (reference TEXT PRIMARY KEY REFERENCES rental_pilot(reference), customer_id TEXT NOT NULL REFERENCES customers(id))')
@@ -167,9 +168,9 @@ def reserve_saved_quote(c,uid,ref):
     return result
 
 def customer_history(c,uid):
-    quotes=execute(c,'SELECT q.id,q.mode,q.items,q.total,q.event_date,u.reservation_reference,f.method,f.postal_code FROM test_quotes q JOIN customer_quote_links l ON q.id=l.reference LEFT JOIN pilot_quote_uses u ON u.quote_reference=q.id LEFT JOIN quote_fulfilment f ON f.reference=q.id WHERE l.customer_id=? ORDER BY q.created_at DESC LIMIT 100',(uid,)).fetchall()
+    quotes=execute(c,'SELECT q.id,q.mode,q.items,q.total,q.event_date,u.reservation_reference,f.method,f.postal_code,d.estimate FROM test_quotes q JOIN customer_quote_links l ON q.id=l.reference LEFT JOIN pilot_quote_uses u ON u.quote_reference=q.id LEFT JOIN quote_fulfilment f ON f.reference=q.id LEFT JOIN quote_delivery_estimates d ON d.reference=q.id WHERE l.customer_id=? ORDER BY q.created_at DESC LIMIT 100',(uid,)).fetchall()
     reservations=execute(c,'SELECT p.reference,p.event_date,p.items,p.subtotal,p.status,CASE WHEN x.reference IS NULL THEN 0 ELSE 1 END FROM rental_pilot p JOIN customer_pilot_links l ON p.reference=l.reference LEFT JOIN pilot_cancel_requests x ON p.reference=x.reference WHERE l.customer_id=? ORDER BY p.created_at DESC LIMIT 100',(uid,)).fetchall()
-    return {'quotes':[{'reference':r[0],'mode':r[1],'items':json.loads(r[2]),'subtotal':r[3],'event_date':r[4],'reservation_reference':r[5],'fulfilment':{'method':r[6] or 'undecided','postal_code':r[7]}} for r in quotes],'reservations':[{'reference':r[0],'event_date':r[1],'items':json.loads(r[2]),'subtotal':r[3],'status':r[4],'cancellation_requested':bool(r[5])} for r in reservations],'test_only':True}
+    return {'quotes':[{'reference':r[0],'mode':r[1],'items':json.loads(r[2]),'subtotal':r[3],'event_date':r[4],'reservation_reference':r[5],'fulfilment':json.loads(r[8]) if r[8] else {'method':r[6] or 'undecided','postal_code':r[7]}} for r in quotes],'reservations':[{'reference':r[0],'event_date':r[1],'items':json.loads(r[2]),'subtotal':r[3],'status':r[4],'cancellation_requested':bool(r[5])} for r in reservations],'test_only':True}
 def request_pilot_cancellation(c,uid,ref):
     if not isinstance(ref,str) or len(ref)>64:raise ValueError('Invalid reference')
     row=execute(c,"SELECT p.reference FROM rental_pilot p JOIN customer_pilot_links l ON p.reference=l.reference WHERE p.reference=? AND l.customer_id=? AND p.status='active'",(ref,uid)).fetchone()
@@ -483,7 +484,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path=urlsplit(self.path).path
         if path=='/robots.txt':
-            body='User-agent: *\nDisallow: /api/\nDisallow: /health\nSitemap: '+public_index_origin()+'/sitemap.xml\n'
+            body='User-agent: *\nDisallow: /api/\nDisallow: /health\nDisallow: /account\nDisallow: /owner\nSitemap: '+public_index_origin()+'/sitemap.xml\n'
             return self.send(200,body.encode(),'text/plain; charset=utf-8')
         if path=='/sitemap.xml':
             origin=public_index_origin()
@@ -498,9 +499,12 @@ class Handler(BaseHTTPRequestHandler):
                     if not uid:return self.send(401,{'error':'Sign in required'})
                     row=execute(c,'SELECT q.id,q.mode,q.items,q.total,q.event_date FROM test_quotes q JOIN customer_quote_links l ON q.id=l.reference WHERE q.id=? AND l.customer_id=?',(ref,uid)).fetchone()
                 if not row:return self.send(404,{'error':'Quotation not found'})
-                with db() as c: method=execute(c,'SELECT method,postal_code FROM quote_fulfilment WHERE reference=?',(ref,)).fetchone()
+                with db() as c:
+                    method=execute(c,'SELECT method,postal_code FROM quote_fulfilment WHERE reference=?',(ref,)).fetchone()
+                    saved=execute(c,'SELECT estimate FROM quote_delivery_estimates WHERE reference=?',(ref,)).fetchone()
+                fulfilment_info=json.loads(saved[0]) if saved else {'method':method[0],'postal_code':method[1]} if method else {}
                 from quote_pdf import render_quote_pdf
-                return self.send(200,render_quote_pdf({'reference':row[0],'mode':row[1],'items':json.loads(row[2]),'subtotal':row[3],'event_date':row[4],'fulfilment':{'method':method[0],'postal_code':method[1]} if method else {}}),'application/pdf')
+                return self.send(200,render_quote_pdf({'reference':row[0],'mode':row[1],'items':json.loads(row[2]),'subtotal':row[3],'event_date':row[4],'fulfilment':fulfilment_info}),'application/pdf')
             except Exception:return self.send(503,{'error':'PDF unavailable'})
         if path=='/api/customer/history':
             try:
@@ -824,7 +828,9 @@ class Handler(BaseHTTPRequestHandler):
             length=int(self.headers.get('Content-Length','0'))
             if not 0<length<=8192: return self.send(413,{'error':'Request too large'})
             data=json.loads(self.rfile.read(length))
-            with db() as c: result=quote(data,current_products(c))
+            with db() as c:
+                result=quote(data,current_products(c))
+                f=result['fulfilment'];result['fulfilment']=delivery_price(c,f['method'],f['postal_code'] or '',result['mode'])
         except (ValueError,TypeError,OverflowError): return self.send(400,{'error':'Invalid cart or date'})
         except Exception: return self.send(503,{'error':'Pricing unavailable'})
         try:
@@ -832,6 +838,7 @@ class Handler(BaseHTTPRequestHandler):
             with db() as c:
                 execute(c,'INSERT INTO test_quotes VALUES (?,?,?,?,?,?)',(ref,str(time.time()),result['mode'],json.dumps(result['items']),result['subtotal'],result['event_date']))
                 execute(c,'INSERT INTO quote_fulfilment VALUES (?,?,?)',(ref,result['fulfilment']['method'],result['fulfilment']['postal_code']))
+                execute(c,'INSERT INTO quote_delivery_estimates VALUES (?,?)',(ref,json.dumps(result['fulfilment'])))
                 uid=self.pilot_customer_id(c)
                 if uid:execute(c,'INSERT INTO customer_quote_links VALUES (?,?)',(ref,uid))
                 recipient=execute(c,'SELECT email FROM customers WHERE id=?',(uid,)).fetchone()[0] if uid else None

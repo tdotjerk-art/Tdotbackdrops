@@ -230,7 +230,7 @@ class CustomerHistoryTests(unittest.TestCase):
         c=sqlite3.connect(':memory:')
         self.addCleanup(c.close)
         with patch('app.DB_URL',''):
-            c.executescript("CREATE TABLE test_quotes(id TEXT,mode TEXT,items TEXT,total INTEGER,event_date TEXT,created_at TEXT);CREATE TABLE customer_quote_links(reference TEXT,customer_id TEXT);CREATE TABLE customer_pilot_links(reference TEXT,customer_id TEXT);CREATE TABLE pilot_cancel_requests(reference TEXT PRIMARY KEY,created_at INTEGER);CREATE TABLE pilot_quote_uses(quote_reference TEXT PRIMARY KEY,reservation_reference TEXT);CREATE TABLE quote_fulfilment(reference TEXT PRIMARY KEY,method TEXT,postal_code TEXT);")
+            c.executescript("CREATE TABLE test_quotes(id TEXT,mode TEXT,items TEXT,total INTEGER,event_date TEXT,created_at TEXT);CREATE TABLE customer_quote_links(reference TEXT,customer_id TEXT);CREATE TABLE customer_pilot_links(reference TEXT,customer_id TEXT);CREATE TABLE pilot_cancel_requests(reference TEXT PRIMARY KEY,created_at INTEGER);CREATE TABLE pilot_quote_uses(quote_reference TEXT PRIMARY KEY,reservation_reference TEXT);CREATE TABLE quote_fulfilment(reference TEXT PRIMARY KEY,method TEXT,postal_code TEXT);CREATE TABLE quote_delivery_estimates(reference TEXT PRIMARY KEY,estimate TEXT NOT NULL);")
             init_inventory(c)
             c.execute("INSERT INTO rental_pilot VALUES ('TEST-x','2099-01-01','[]',4500,'active',1)")
             c.execute("INSERT INTO customer_pilot_links VALUES ('TEST-x','a')")

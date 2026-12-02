@@ -18,6 +18,8 @@ def render_quote_pdf(q):
     t=Table(rows,colWidths=[258,48,100,122],repeatRows=1)
     t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#dce8e1')),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),9),('TOPPADDING',(0,0),(-1,-1),9),('LINEBELOW',(0,0),(-1,-1),0.5,colors.HexColor('#dddddd'))]))
     story.extend([t,Spacer(1,18),Paragraph('Estimated subtotal: CAD $'+format(q['subtotal']/100,',.2f'),styles['Heading2']),p('Before tax. Fulfilment: '+('Grab & Go' if q.get('fulfilment',{}).get('method')=='pickup' else q.get('fulfilment',{}).get('method','undecided'))+((' to '+q['fulfilment']['postal_code']) if q.get('fulfilment',{}).get('postal_code') else '')+'. Delivery fees and arrangements require separate confirmation.'),p('Prices and availability are subject to review. No payment or inventory reservation made.')])
+    fee=q.get('fulfilment',{}).get('delivery_fee')
+    if type(fee) is int:story.extend([p('Estimated fulfilment fee: CAD $'+format(fee/100,'.2f')),p('Equipment plus fulfilment before tax: CAD $'+format((q['subtotal']+fee)/100,'.2f'))])
     if q['mode']=='rental':story.extend([Spacer(1,12),p('Estimated reservation deposit (50% of equipment subtotal): CAD $'+format(((q['subtotal']+1)//2)/100,'.2f')),p('Separate refundable damage deposit: from CAD $100.00. Final terms require confirmation.')])
     doc.build(story)
     return out.getvalue()
