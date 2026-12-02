@@ -422,14 +422,18 @@ class ApprovedRateTests(unittest.TestCase):
 
 class PrivateRouteTests(unittest.TestCase):
     def test_route_private_and_fee_boundaries(self):
-        import app, json
-        with patch.dict('os.environ',{'DELIVERY_DISPATCH_ADDRESS':'Private test origin','GOOGLE_ROUTES_API_KEY':'test-key'}):
-            with patch('urllib.request.urlopen') as send:
-                send.return_value.__enter__.return_value.read.return_value=json.dumps({'routes':[{'distanceMeters':10001,'duration':'900s'}]})
+        import app,json,io
+        from unittest.mock import MagicMock
+        def result(d):
+            m=MagicMock();m.__enter__.return_value=io.StringIO(json.dumps(d));return m
+        def point(**kw):return {'features':[{'properties':{'country_code':'ca','state_code':'ON','lat':43.7,'lon':-79.5,**kw}}]}
+        with patch.dict('os.environ',{'DELIVERY_DISPATCH_ADDRESS':'75 Private test origin','GEOAPIFY_API_KEY':'test-key'}):
+            with patch('urllib.request.urlopen',side_effect=[result(point(result_type='building',housenumber='75')),result(point(postcode='M6R 2K3')),result({'features':[{'properties':{'distance':10001,'time':900}}]})]):
                 r=app.private_route_estimate('M6R 2K3')
                 self.assertEqual(r['delivery_fee'],7999)
                 self.assertEqual(r['estimated_minutes'],15)
                 self.assertNotIn('Private test origin',json.dumps(r))
                 self.assertNotIn('test-key',json.dumps(r))
-                send.side_effect=OSError('unavailable')
+                self.assertNotIn('43.7',json.dumps(r))
+            with patch('urllib.request.urlopen',side_effect=OSError('unavailable')):
                 self.assertIsNone(app.private_route_estimate('M6R 2K3'))

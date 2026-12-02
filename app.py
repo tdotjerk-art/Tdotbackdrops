@@ -186,17 +186,31 @@ def list_delivery_zones(c):
     return [{'prefix':r[0],'label':r[1],'sale_fee':r[2],'rental_fee':r[3],'enabled':bool(r[4])} for r in execute(c,'SELECT prefix,label,sale_fee,rental_fee,enabled FROM delivery_zones ORDER BY prefix').fetchall()]
 def private_route_estimate(postal):
     origin=os.environ.get('DELIVERY_DISPATCH_ADDRESS','')
-    key=os.environ.get('GOOGLE_ROUTES_API_KEY','')
+    key=os.environ.get('GEOAPIFY_API_KEY','')
     if not origin or not key:return None
-    # Never return the origin, route geometry, API key or upstream error to the client.
-    from urllib.request import Request,urlopen
-    payload={'origin':{'address':origin},'destination':{'address':postal+', Canada'},'travelMode':'DRIVE','routingPreference':'TRAFFIC_UNAWARE'}
-    req=Request('https://routes.googleapis.com/directions/v2:computeRoutes',data=json.dumps(payload).encode(),headers={'Content-Type':'application/json','X-Goog-Api-Key':key,'X-Goog-FieldMask':'routes.distanceMeters,routes.duration'},method='POST')
+    from urllib.request import urlopen
+    from urllib.parse import urlencode
+    def call(endpoint,params):
+        with urlopen('https://api.geoapify.com/v1/'+endpoint+'?'+urlencode({**params,'apiKey':key}),timeout=4) as response:
+            return json.load(response)
+    def geocode(text,postcode=False):
+        params={'text':text,'filter':'countrycode:ca','limit':1}
+        if postcode:params['type']='postcode'
+        p=call('geocode/search',params)['features'][0]['properties']
+        if p.get('country_code')!='ca' or p.get('state_code') not in ('ON','on'):raise ValueError('Outside Ontario')
+        if postcode and str(p.get('postcode','')).replace(' ','').upper()!=text.replace(' ','').upper():raise ValueError('Postcode not matched')
+        if not postcode and (p.get('result_type')!='building' or str(p.get('housenumber',''))!=origin.split()[0]):raise ValueError('Dispatch address not matched')
+        lat,lon=p['lat'],p['lon']
+        if not (43<=lat<=45 and -81<=lon<=-78):raise ValueError('Outside regional coverage')
+        return str(lat)+','+str(lon)
     try:
-        with urlopen(req,timeout=5) as response: data=json.load(response)
-        route=data['routes'][0];meters=route['distanceMeters'];duration=route['duration']
-        if type(meters) is not int or not 0<=meters<=2000000 or not isinstance(duration,str) or not re.fullmatch(r'[0-9]+(?:\.[0-9]+)?s',duration):return None
-        return {'distance_km':round(meters/1000,2),'estimated_minutes':max(1,int(float(duration[:-1])/60+0.5)),'delivery_fee':indicative_delivery_fee(meters/1000),'zone':'Estimated driving distance','distance_basis':'postal_code_approximate'}
+        start=geocode(origin)
+        end=geocode(postal,True)
+        p=call('routing',{'waypoints':start+'|'+end,'mode':'drive','units':'metric'})['features'][0]['properties']
+        meters,seconds=p['distance'],p['time']
+        if type(meters) not in (float,int) or type(seconds) not in (float,int) or not 0<=meters<=500000 or not 0<=seconds<=86400:return None
+        # Do not expose coordinates, route geometry or provider errors. Round public estimates to reduce origin inference.
+        return {'distance_km':round(meters/1000),'estimated_minutes':max(5,5*round(seconds/300)),'delivery_fee':indicative_delivery_fee(meters/1000),'zone':'Estimated driving distance','distance_basis':'postal_code_approximate'}
     except Exception:return None
 
 def delivery_price(c,method,postal,mode):
