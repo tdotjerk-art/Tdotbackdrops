@@ -61,6 +61,12 @@ def current_products(c):
 def update_prices(c,pid,sale,rental):
     if not isinstance(pid,str) or pid not in BY_ID or any(type(v) is not int or not 1<=v<=100000000 for v in (sale,rental)): raise ValueError('Invalid price')
     execute(c,'INSERT INTO product_prices(product_id,sale,rental) VALUES (?,?,?) ON CONFLICT(product_id) DO UPDATE SET sale=excluded.sale,rental=excluded.rental',(pid,sale,rental))
+DELIVERY_RATE_BANDS=((10,4999),(20,7999),(30,10999))
+def indicative_delivery_fee(km):
+    if type(km) not in (int,float) or not 0<=km<=30:return None
+    return next(fee for limit,fee in DELIVERY_RATE_BANDS if km<=limit)
+def rental_deposit_estimate(subtotal):
+    return {'reservation_deposit':(subtotal+1)//2,'refundable_damage_deposit_minimum':10000}
 def fulfilment(data):
     method=data.get('fulfilment','undecided')
     if method not in ('pickup','delivery','undecided'):raise ValueError('Invalid pickup or delivery option')
@@ -90,7 +96,7 @@ def quote(data,price_products=None):
         if not isinstance(code,str) or code not in COLOUR_BY_CODE or (mode=='rental' and code not in ('001','002','003','004','005','006')): raise ValueError('Invalid colour')
         unit=p[mode]+((1999 if mode=='rental' else 5999) if code != '001' else 0); total+=unit*q
         clean.append({'id':pid,'qty':q,'unit':unit,'name':p['name'],'colour':code,'colour_name':COLOUR_BY_CODE[code][1],'colour_hex':COLOUR_BY_CODE[code][2]})
-    return {'mode':mode,'items':clean,'subtotal':total,'event_date':day,'currency':'CAD','test_only':True,'payments_enabled':False,'fulfilment':fulfilment(data)}
+    return {'mode':mode,'items':clean,'subtotal':total,'event_date':day,'currency':'CAD','test_only':True,'payments_enabled':False,'fulfilment':fulfilment(data),'rental_deposits':rental_deposit_estimate(total) if mode=='rental' else None}
 
 def init_inventory(c):
     execute(c,'CREATE TABLE IF NOT EXISTS rental_inventory (product_id TEXT PRIMARY KEY, quantity INTEGER NOT NULL CHECK(quantity >= 0))')

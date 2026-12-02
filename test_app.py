@@ -412,3 +412,10 @@ class LaunchSecurityTests(unittest.TestCase):
             self.assertTrue(app.private_index_path(p))
         for p in ('/','/policies','/sitemap.xml'):
             self.assertFalse(app.private_index_path(p))
+
+class ApprovedRateTests(unittest.TestCase):
+    def test_distance_bands_and_deposits(self):
+        from app import indicative_delivery_fee,rental_deposit_estimate
+        for km,fee in [(0,4999),(10,4999),(10.01,7999),(20,7999),(20.01,10999),(30,10999),(30.01,None),(-1,None)]:
+            self.assertEqual(indicative_delivery_fee(km),fee)
+        self.assertEqual(rental_deposit_estimate(10499),{'reservation_deposit':5250,'refundable_damage_deposit_minimum':10000})
