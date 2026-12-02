@@ -184,10 +184,14 @@ def save_delivery_zone(c,data):
     execute(c,'INSERT INTO delivery_zones VALUES (?,?,?,?,?) ON CONFLICT(prefix) DO UPDATE SET label=excluded.label,sale_fee=excluded.sale_fee,rental_fee=excluded.rental_fee,enabled=excluded.enabled',(prefix,label.strip(),data['sale_fee'],data['rental_fee'],int(data['enabled'])))
 def list_delivery_zones(c):
     return [{'prefix':r[0],'label':r[1],'sale_fee':r[2],'rental_fee':r[3],'enabled':bool(r[4])} for r in execute(c,'SELECT prefix,label,sale_fee,rental_fee,enabled FROM delivery_zones ORDER BY prefix').fetchall()]
-def private_route_estimate(postal):
+def private_route_estimate(postal,diagnostics=False):
+    stage='configuration'
+    def fail():
+        if diagnostics:print('Delivery routing self-check: '+stage+' unavailable',flush=True)
+        return None
     origin=os.environ.get('DELIVERY_DISPATCH_ADDRESS','')
     key=os.environ.get('GEOAPIFY_API_KEY','')
-    if not origin or not key:return None
+    if not origin or not key:return fail()
     from urllib.request import urlopen
     from urllib.parse import urlencode
     def call(endpoint,params):
@@ -204,14 +208,17 @@ def private_route_estimate(postal):
         if not (43<=lat<=45 and -81<=lon<=-78):raise ValueError('Outside regional coverage')
         return str(lat)+','+str(lon)
     try:
+        stage='dispatch geocoding'
         start=geocode(origin)
+        stage='destination geocoding'
         end=geocode(postal,True)
+        stage='driving route'
         p=call('routing',{'waypoints':start+'|'+end,'mode':'drive','units':'metric'})['features'][0]['properties']
         meters,seconds=p['distance'],p['time']
-        if type(meters) not in (float,int) or type(seconds) not in (float,int) or not 0<=meters<=500000 or not 0<=seconds<=86400:return None
+        if type(meters) not in (float,int) or type(seconds) not in (float,int) or not 0<=meters<=500000 or not 0<=seconds<=86400:return fail()
         # Do not expose coordinates, route geometry or provider errors. Round public estimates to reduce origin inference.
         return {'distance_km':round(meters/1000),'estimated_minutes':max(5,5*round(seconds/300)),'delivery_fee':indicative_delivery_fee(meters/1000),'zone':'Estimated driving distance','distance_basis':'postal_code_approximate'}
-    except Exception:return None
+    except Exception:return fail()
 
 def delivery_price(c,method,postal,mode):
     if mode not in ('sale','rental'):raise ValueError('Invalid mode')
@@ -835,4 +842,13 @@ class Handler(BaseHTTPRequestHandler):
                 else:email_status='rate_limited'
         return self.send(201,{**result,'reference':ref,'status':'test_quote_not_a_booking','email_status':email_status})
 if __name__=='__main__':
-    init(); ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler).serve_forever()
+    init()
+    # One read-only live routing check per process start; no customer records, coordinates or credentials logged.
+    from threading import Thread
+    def routing_self_check():
+        result=private_route_estimate('M6R 2K3',diagnostics=True)
+        if result is not None:print('Delivery routing self-check: PASS; valid provider route and server-side pricing',flush=True)
+    if os.environ.get('GEOAPIFY_API_KEY') and os.environ.get('DELIVERY_DISPATCH_ADDRESS'):
+        Thread(target=routing_self_check,daemon=True).start()
+    else:print('Delivery routing self-check: configuration unavailable',flush=True)
+    ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler).serve_forever()
