@@ -437,3 +437,22 @@ class PrivateRouteTests(unittest.TestCase):
                 self.assertNotIn('43.7',json.dumps(r))
             with patch('urllib.request.urlopen',side_effect=OSError('unavailable')):
                 self.assertIsNone(app.private_route_estimate('M6R 2K3'))
+
+class VisitorAnalyticsTests(unittest.TestCase):
+    def test_private_session_metrics(self):
+        import sqlite3,visitor_analytics,uuid
+        c=sqlite3.connect(':memory:')
+        execute=lambda c,q,args=():c.execute(q,args)
+        visitor_analytics.init(c,execute)
+        sid=str(uuid.uuid4());now=1800000000
+        def event(kind,target='/',seconds=0):
+            return dict(id=str(uuid.uuid4()),session=sid,event=kind,target=target,seconds=seconds,source='direct',device='mobile')
+        view=event('page_view')
+        for d in (view,view,event('heartbeat','/',15),event('add_quote','sample')):
+            visitor_analytics.record(c,execute,d,{'sample'},now)
+        r=visitor_analytics.report(c,execute,7,now)
+        self.assertEqual((r['visits'],r['page_views'],r['average_seconds']),(1,1,15))
+        self.assertEqual(r['funnel'][0][1],1)
+        with self.assertRaises(ValueError):visitor_analytics.record(c,execute,event('colour','private@example.com'),{'sample'},now)
+        with self.assertRaises(ValueError):visitor_analytics.record(c,execute,{**view,'email':'private@example.com'},{'sample'},now)
+        with self.assertRaises(ValueError):visitor_analytics.record(c,execute,event('heartbeat','/',99),{'sample'},now)

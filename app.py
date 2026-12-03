@@ -1,6 +1,7 @@
 """Test storefront: no payments, bookings or personal information."""
 import json, os, sqlite3, secrets, time, re
 import accounts
+import visitor_analytics
 from http.cookies import SimpleCookie
 from threading import BoundedSemaphore
 from io import BytesIO
@@ -38,6 +39,7 @@ def execute(conn,sql,args=()):
     return conn.execute(sql.replace('?', '%s') if DB_URL else sql,args)
 def init():
     with db() as c:
+        visitor_analytics.init(c,execute)
         execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
         init_inventory(c)
         accounts.init_accounts(c,execute)
@@ -483,6 +485,14 @@ class Handler(BaseHTTPRequestHandler):
         finally:AUTH_WORK.release()
     def do_GET(self):
         path=urlsplit(self.path).path
+        if path=='/api/owner/analytics':
+            if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            try:
+                days=int(parse_qs(urlsplit(self.path).query).get('days',['30'])[0])
+                with db() as c:result=visitor_analytics.report(c,execute,days)
+                return self.send(200,result)
+            except ValueError:return self.send(400,{'error':'Invalid reporting period'})
+            except Exception:return self.send(503,{'error':'Analytics unavailable'})
         if path=='/robots.txt':
             body='User-agent: *\nDisallow: /api/\nDisallow: /health\nDisallow: /account\nDisallow: /owner\nSitemap: '+public_index_origin()+'/sitemap.xml\n'
             return self.send(200,body.encode(),'text/plain; charset=utf-8')
@@ -629,12 +639,29 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError) as exc:
                 print(f'Gallery image error: {filename}: {type(exc).__name__}', flush=True)
                 return self.send(404,{'error':'Image unavailable'})
-        files={'/policies':('policies.html','text/html'),'/account':('account.html','text/html'),'/account.js':('account.js','application/javascript'),'/owner':('owner.html','text/html'),'/owner.js':('owner.js','application/javascript'),'/':('index.html','text/html'),'/app.js':('app.js','application/javascript'),'/style.css':('style.css','text/css')}
+        files={'/policies':('policies.html','text/html'),'/account':('account.html','text/html'),'/account.js':('account.js','application/javascript'),'/owner':('owner.html','text/html'),'/owner.js':('owner.js','application/javascript'),'/':('index.html','text/html'),'/analytics.js':('analytics.js','application/javascript'),'/app.js':('app.js','application/javascript'),'/style.css':('style.css','text/css')}
         if path in files:
             name,mime=files[path]; return self.send(200,(BASE/'public'/name).read_bytes(),mime+'; charset=utf-8')
         return self.send(404,{'error':'Not found'})
     def do_POST(self):
         path=urlsplit(self.path).path
+        if path=='/api/visitor-event':
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            if self.headers.get('Sec-GPC')=='1' or self.headers.get('DNT')=='1':return self.send(200,{'ok':True})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=1024:raise ValueError('Invalid request')
+                data=json.loads(self.rfile.read(length))
+                with MUTEX:
+                    now=time.monotonic()
+                    recent=[t for t in RATE.get('analytics-global',[]) if now-t<60]
+                    if len(recent)>=300:return self.send(429,{'error':'Try again later'})
+                    RATE['analytics-global']=recent+[now]
+                with db() as c:visitor_analytics.record(c,execute,data,BY_ID)
+                return self.send(200,{'ok':True})
+            except (ValueError,TypeError):return self.send(400,{'error':'Invalid event'})
+            except Exception:return self.send(503,{'error':'Analytics unavailable'})
         if path in ('/api/customer/register','/api/customer/login','/api/customer/logout','/api/customer/recover','/api/customer/verify','/api/customer/reset'):return self.customer_post(path)
         if path=='/api/owner/delivery-zones':
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
