@@ -1065,5 +1065,30 @@ if __name__=='__main__':
         except HTTPError as exc:print('Stripe live readiness: HTTP '+str(exc.code),flush=True)
         except Exception as exc:print('Stripe live readiness: '+type(exc).__name__,flush=True)
     Thread(target=stripe_live_readiness,daemon=True).start()
+    def pilot_recovery_check():
+        # One explicitly requested recovery attempt per configured nonce, without logging email or tokens.
+        nonce=os.environ.get('PILOT_RECOVERY_REQUEST','')
+        email=os.environ.get('PILOT_CUSTOMER_EMAIL','').strip()
+        if not nonce or not email:return
+        try:
+            with db() as conn:
+                execute(conn,'CREATE TABLE IF NOT EXISTS recovery_diagnostics (request_id TEXT PRIMARY KEY)')
+                claimed=execute(conn,'INSERT INTO recovery_diagnostics VALUES (?) ON CONFLICT(request_id) DO NOTHING RETURNING request_id',(nonce,)).fetchone()
+                if not claimed:return
+                row=execute(conn,'SELECT id FROM customers WHERE email=?',(accounts.normalize_email(email),)).fetchone()
+                if not row:
+                    print('Pilot recovery check: account not found',flush=True);return
+                token=accounts.issue_code(conn,execute,email,'reset')
+                purpose='reset'
+                if not token:
+                    token=accounts.issue_code(conn,execute,email,'verify')
+                    purpose='verify'
+            if not token:
+                print('Pilot recovery check: no recovery code issued',flush=True);return
+            accounts.send_code(email,token,purpose)
+            print('Pilot recovery check: email accepted by provider; purpose='+purpose,flush=True)
+        except Exception as exc:
+            print('Pilot recovery check: '+type(exc).__name__+(' HTTP '+str(exc.code) if isinstance(getattr(exc,'code',None),int) else ''),flush=True)
+    Thread(target=pilot_recovery_check,daemon=True).start()
     Thread(target=stripe_self_check,daemon=True).start()
     ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler).serve_forever()
