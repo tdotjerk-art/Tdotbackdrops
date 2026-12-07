@@ -974,5 +974,19 @@ if __name__=='__main__':
             data=stripe_sandbox.api('balance')
             print('Stripe sandbox check: '+('PASS' if data.get('livemode') is False else 'unexpected mode'),flush=True)
         except Exception as exc:print('Stripe sandbox check: '+type(exc).__name__,flush=True)
+    def stripe_live_readiness():
+        # Read-only account check. Do not create payment intents, sessions, or charges.
+        from urllib.request import Request,urlopen
+        from urllib.error import HTTPError
+        key=os.environ.get('STRIPE_LIVE_SECRET_KEY','').strip()
+        if not key.startswith(('sk_live_','rk_live_')):
+            print('Stripe live readiness: missing or invalid live key format',flush=True);return
+        try:
+            req=Request('https://api.stripe.com/v1/account',headers={'Authorization':'Bearer '+key,'Stripe-Version':'2024-06-20'})
+            with urlopen(req,timeout=10) as response: account=json.load(response)
+            print('Stripe live readiness: authenticated; charges_enabled='+str(account.get('charges_enabled') is True)+'; payouts_enabled='+str(account.get('payouts_enabled') is True)+'; details_submitted='+str(account.get('details_submitted') is True),flush=True)
+        except HTTPError as exc:print('Stripe live readiness: HTTP '+str(exc.code),flush=True)
+        except Exception as exc:print('Stripe live readiness: '+type(exc).__name__,flush=True)
+    Thread(target=stripe_live_readiness,daemon=True).start()
     Thread(target=stripe_self_check,daemon=True).start()
     ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler).serve_forever()
