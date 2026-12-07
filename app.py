@@ -572,7 +572,10 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/owner/orders':
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
             try:
-                with db() as c:rows=commercial_orders(c)
+                with db() as c:
+                    rows=commercial_orders(c)
+                    for order in rows:
+                        order['stripe_tests']=[{'amount':r[0],'status':r[1],'created_at':r[2]} for r in execute(c,'SELECT amount,status,created_at FROM stripe_sandbox_sessions WHERE order_reference=? ORDER BY created_at DESC LIMIT 20',(order['reference'],)).fetchall()]
                 return self.send(200,{'orders':rows})
             except Exception:return self.send(503,{'error':'Orders unavailable'})
         if path=='/api/owner/invoice':
@@ -669,7 +672,21 @@ class Handler(BaseHTTPRequestHandler):
                         ref=data.get('reference')
                         rows=customer_order_rows(c,uid,ref) if isinstance(ref,str) and re.fullmatch(r'ORD-[A-Za-z0-9_-]{16}',ref) else []
                         if not rows:raise ValueError('Order not found')
-                        sid,url,amount=stripe_sandbox.create(order_details(c,rows[0]),'https://'+self.headers.get('Host','') if self.headers.get('Host','') in ('tdotbackdrops-test-f87y.onrender.com','tdotbackdrops.com','www.tdotbackdrops.com') else public_index_origin())
+                        if not DB_URL:execute(c,'BEGIN IMMEDIATE')
+                        execute(c,'SELECT reference FROM commercial_orders WHERE reference=?'+(' FOR UPDATE' if DB_URL else ''),(ref,)).fetchone()
+                        rows=customer_order_rows(c,uid,ref)
+                        order=order_details(c,rows[0])
+                        amount=stripe_sandbox.amount(order)
+                        prior=execute(c,"SELECT session_id,amount,status FROM stripe_sandbox_sessions WHERE order_reference=? AND customer_id=? AND status IN ('pending','paid') ORDER BY created_at DESC LIMIT 1",(ref,uid)).fetchone()
+                        if prior:
+                            status,url=stripe_sandbox.resume(prior[0],ref,prior[1])
+                            execute(c,'UPDATE stripe_sandbox_sessions SET status=? WHERE session_id=?',(status,prior[0]))
+                            if status=='paid':return self.send(409,{'error':'Sandbox payment already verified; no additional charge needed'})
+                            if status=='pending':
+                                if prior[1]!=amount:return self.send(409,{'error':'Existing checkout amount differs; allow it to expire before retrying'})
+                                return self.send(200,{'url':url})
+                        count=execute(c,'SELECT COUNT(*) FROM stripe_sandbox_sessions WHERE order_reference=? AND customer_id=?',(ref,uid)).fetchone()[0]
+                        sid,url,amount=stripe_sandbox.create(order,'https://'+self.headers.get('Host','') if self.headers.get('Host','') in ('tdotbackdrops-test-f87y.onrender.com','tdotbackdrops.com','www.tdotbackdrops.com') else public_index_origin(),idempotency='tdot-test-'+ref+'-'+str(count)+'-'+str(amount))
                         execute(c,"INSERT INTO stripe_sandbox_sessions VALUES (?,?,?,?,'pending',?)",(sid,ref,uid,amount,int(time.time())))
                         return self.send(200,{'url':url})
                     sid=data.get('session_id')

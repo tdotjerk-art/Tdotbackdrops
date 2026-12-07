@@ -484,3 +484,13 @@ class StripeSandboxTests(unittest.TestCase):
             with self.assertRaises(ValueError):s.verify('cs_test_example','ORD-example',9002)
             d['livemode']=True
             with self.assertRaises(ValueError):s.verify('cs_test_example','ORD-example',9001)
+
+    def test_duplicate_session_resume(self):
+        import stripe_sandbox as s
+        d={'id':'cs_test_example','livemode':False,'client_reference_id':'ORD-example','metadata':{'order_reference':'ORD-example'},'amount_total':9001,'currency':'cad','payment_status':'unpaid','status':'open','url':'https://checkout.stripe.com/c/pay/test'}
+        with patch.object(s,'api',return_value=d):
+            self.assertEqual(s.resume('cs_test_example','ORD-example',9001),('pending',d['url']))
+            d.update(payment_status='paid',status='complete')
+            self.assertEqual(s.resume('cs_test_example','ORD-example',9001),('paid',None))
+            d.update(payment_status='unpaid',status='expired')
+            self.assertEqual(s.resume('cs_test_example','ORD-example',9001),('expired',None))
