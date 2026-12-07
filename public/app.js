@@ -20,8 +20,8 @@ function syncQuoteButtons(){document.querySelectorAll('button[data-quote-ids]').
 
 
 function productColourControls(p){
- const root=node('div','','product-colour-controls');root.dataset.productColour=p.id;
- const label=node('strong','Choose your colour','product-colour-title');
+ const root=node('details','','product-colour-controls');root.dataset.productColour=p.id;
+ const label=node('summary','Choose your colour');
  const selected=node('p','','product-colour-selected');selected.setAttribute('role','status');
  const price=node('p','','product-colour-price');
  const grid=node('div','','quick-colour-grid');
@@ -55,7 +55,7 @@ function syncProductColours(){
 }
 
 function render(){el('products').replaceChildren();const groups=new Map();for(const p of products.filter(p=>!el('category').value||p.category===el('category').value)){const name=p.name.replace(/ — (Small|Medium|Large)$/,'');if(!groups.has(name))groups.set(name,[]);groups.get(name).push(p)}
- for(const [name,items] of groups){const c=node('article','','product'),a=node('a','View concept gallery','gallery-link');a.href='#gallery';c.dataset.productIds=items.map(p=>p.id).join(',');c.append(a,node('h3',name));const sizes=node('details','','size-disclosure');sizes.append(node('summary','View all sizes / dimensions'));for(const p of items){const row=node('div','','size-option');const b=quoteButton([p.id]);row.append(node('p',p.name+' — '+p.size),productColourControls(p),b);sizes.append(row)}c.append(sizes);if(items.length>1){c.append(node('p','From '+money(Math.min(...items.map(p=>p.sale)))+' purchase · '+money(Math.min(...items.map(p=>p.rental)))+'/day'))}else{c.append(node('p',money(items[0].sale)+' purchase · '+money(items[0].rental)+'/day'));sizes.open=true}el('products').append(c)}
+ for(const [name,items] of groups){const c=node('article','','product'),a=node('a','View concept gallery','gallery-link');a.href='#gallery';c.dataset.productIds=items.map(p=>p.id).join(',');c.append(node('h3',name),a);const sizes=node('details','','size-disclosure');sizes.append(node('summary','View all sizes / dimensions'));for(const p of items){const row=node('div','','size-option');const b=quoteButton([p.id]);row.append(node('p',p.name+' — '+p.size),productColourControls(p),b);sizes.append(row)}if(items.length>1){c.append(node('p','From '+money(Math.min(...items.map(p=>p.sale)))+' purchase · '+money(Math.min(...items.map(p=>p.rental)))+'/day'))}else{c.append(node('p',money(items[0].sale)+' purchase · '+money(items[0].rental)+'/day'));}c.append(sizes);el('products').append(c)}
  syncProductColours();
 }
 function colourPicker(id,mode){const wrap=node('div','','colour-picker');const selected=chosenColours.get(id)||'001';const choices=mode==='rental'?colours.slice(0,6):colours;const current=choices.find(c=>c[0]===selected)||choices[0];if(!current)return wrap;chosenColours.set(id,current[0]);const disclosure=node('details','','colour-disclosure');disclosure.append(node('summary','Change colour — '+current.join(' · ')+(current[0]!=='001'?' ('+extraLabel(current[0],mode)+'/unit)':'')));const grid=node('div','','colour-grid');for(const [code,name,hex] of choices){const b=node('button',code+' · '+name+' · '+hex+(code!=='001'?' ('+extraLabel(code,mode)+'/unit)':''),'colour-choice');b.type='button';b.setAttribute('aria-pressed',String(code===current[0]));const sw=node('span','','swatch swatch-'+code);b.prepend(sw);b.onclick=()=>{chosenColours.set(id,code);renderCart()};grid.append(b)}disclosure.append(grid);wrap.append(disclosure);return wrap;}
@@ -258,3 +258,6 @@ function updateCheckoutReview(){
 new MutationObserver(updateCheckoutReview).observe(el('items'),{childList:true,subtree:true});
 for(const id of ['mode','date','fulfilment'])el(id).addEventListener('change',updateCheckoutReview);
 updateCheckoutReview();
+
+function syncShopMode(){const mode=el('mode').value;document.querySelectorAll('.shop-mode [data-shop-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.shopMode===mode)))}
+document.querySelectorAll('[data-shop-mode]').forEach(b=>b.addEventListener('click',()=>{el('mode').value=b.dataset.shopMode;renderCart();syncFulfilment();syncShopMode()}));el('mode').addEventListener('change',syncShopMode);syncShopMode();
