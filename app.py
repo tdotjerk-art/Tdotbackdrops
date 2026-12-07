@@ -413,7 +413,7 @@ RATE=defaultdict(list); MUTEX=Lock()
 AUTH_RATE=defaultdict(list); AUTH_WORK=BoundedSemaphore(2)
 def accounts_enabled(): return os.environ.get('CUSTOMER_ACCOUNTS_ENABLED') in ('1','pilot') and accounts.email_configured()
 def pilot_email_allowed(email):
-    return os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')!='pilot' or accounts.normalize_email(email)==accounts.normalize_email(os.environ['BREVO_SENDER_EMAIL'])
+    return os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')!='pilot' or accounts.normalize_email(email) in {accounts.normalize_email(os.environ['BREVO_SENDER_EMAIL']),os.environ.get('PILOT_CUSTOMER_EMAIL','').strip().lower()}
 @lru_cache(maxsize=16)
 def gallery_preview(filename):
     with Image.open(BASE/filename) as image:
@@ -491,7 +491,11 @@ class Handler(BaseHTTPRequestHandler):
                 elif path=='/api/customer/recover':
                     if set(data)!={'email'}:raise ValueError('Invalid request')
                     token=accounts.issue_code(c,execute,data['email'],'reset')
-                    delivery=(data['email'],token,'reset')
+                    purpose='reset'
+                    if not token:
+                        token=accounts.issue_code(c,execute,data['email'],'verify')
+                        purpose='verify'
+                    delivery=(data['email'],token,purpose)
                 elif path in ('/api/customer/verify','/api/customer/reset'):
                     if set(data)!={'token','password'}:raise ValueError('Invalid request')
                     accounts.redeem_code(c,execute,data['token'],path.rsplit('/',1)[1],data['password'])
