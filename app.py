@@ -652,6 +652,22 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(404,{'error':'Not found'})
     def do_POST(self):
         path=urlsplit(self.path).path
+        if path=='/api/stripe/test-webhook':
+            if not stripe_sandbox.enabled() or not os.environ.get('STRIPE_TEST_WEBHOOK_SECRET','').startswith('whsec_'):return self.send(503,{'error':'Sandbox webhook unavailable'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=262144:return self.send(413,{'error':'Invalid size'})
+                event=stripe_sandbox.webhook_event(self.rfile.read(length),self.headers.get('Stripe-Signature',''))
+                if event.get('type') not in ('checkout.session.completed','checkout.session.expired'):return self.send(200,{'ok':True})
+                sid=event['data']['object']['id']
+                with db() as conn:
+                    row=execute(conn,'SELECT order_reference,amount,status FROM stripe_sandbox_sessions WHERE session_id=?',(sid,)).fetchone()
+                    if row and row[2]!='paid':
+                        status=stripe_sandbox.verify(sid,row[0],row[1])
+                        execute(conn,"UPDATE stripe_sandbox_sessions SET status=? WHERE session_id=? AND status!='paid'",(status,sid))
+                return self.send(200,{'ok':True})
+            except (ValueError,TypeError,KeyError,AttributeError):return self.send(400,{'error':'Invalid sandbox event'})
+            except Exception:return self.send(503,{'error':'Retry notification'})
         if path in ('/api/customer/stripe-test-start','/api/customer/stripe-test-verify'):
             if not stripe_sandbox.enabled() or os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')!='pilot':return self.send(503,{'error':'Private Stripe sandbox unavailable'})
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})

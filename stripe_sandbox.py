@@ -39,3 +39,18 @@ def resume(sid,ref,cents):
     url=d.get('url') or ''
     if d.get('status')!='open' or urlsplit(url).scheme!='https' or urlsplit(url).hostname!='checkout.stripe.com':raise ValueError('Existing checkout is not available')
     return status,url
+
+def webhook_event(raw,header,now=None):
+    import hmac,hashlib,time
+    key=os.environ.get('STRIPE_TEST_WEBHOOK_SECRET','')
+    if not enabled() or not key.startswith('whsec_'):raise ValueError('Webhook not configured')
+    parts=[p.split('=',1) for p in (header or '').split(',') if '=' in p]
+    stamps=[v for k,v in parts if k=='t']
+    if len(stamps)!=1 or not stamps[0].isdigit():raise ValueError('Invalid timestamp')
+    stamp=int(stamps[0])
+    if abs((time.time() if now is None else now)-stamp)>300:raise ValueError('Expired signature')
+    expected=hmac.new(key.encode(),stamps[0].encode()+b'.'+raw,hashlib.sha256).hexdigest()
+    if not any(hmac.compare_digest(expected,v) for k,v in parts if k=='v1'):raise ValueError('Invalid signature')
+    event=json.loads(raw)
+    if event.get('livemode') is not False:raise ValueError('Not sandbox event')
+    return event

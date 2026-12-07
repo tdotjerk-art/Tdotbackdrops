@@ -494,3 +494,13 @@ class StripeSandboxTests(unittest.TestCase):
             self.assertEqual(s.resume('cs_test_example','ORD-example',9001),('paid',None))
             d.update(payment_status='unpaid',status='expired')
             self.assertEqual(s.resume('cs_test_example','ORD-example',9001),('expired',None))
+
+    def test_signed_webhook(self):
+        import stripe_sandbox as s,hmac,hashlib
+        raw=b'{"livemode":false,"type":"checkout.session.completed"}'
+        key='whsec_fake'
+        sig=hmac.new(key.encode(),b'1000.'+raw,hashlib.sha256).hexdigest()
+        with patch.dict('os.environ',{'STRIPE_SECRET_KEY':'sk_test_fake','STRIPE_TEST_WEBHOOK_SECRET':key}):
+            self.assertEqual(s.webhook_event(raw,'t=1000,v1='+sig,now=1001)['type'],'checkout.session.completed')
+            with self.assertRaises(ValueError):s.webhook_event(raw,'t=1000,v1=bad',now=1001)
+            with self.assertRaises(ValueError):s.webhook_event(raw,'t=1000,v1='+sig,now=1400)
