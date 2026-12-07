@@ -2,6 +2,7 @@
 import json, os, sqlite3, secrets, time, re
 import accounts
 import stripe_sandbox
+import stripe_live
 import visitor_analytics
 from http.cookies import SimpleCookie
 from threading import BoundedSemaphore
@@ -41,6 +42,7 @@ def execute(conn,sql,args=()):
 def init():
     with db() as c:
         visitor_analytics.init(c,execute)
+        execute(c,'CREATE TABLE IF NOT EXISTS stripe_live_sessions (session_id TEXT PRIMARY KEY, order_reference TEXT NOT NULL, customer_id TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL, created_at BIGINT NOT NULL)')
         execute(c,'CREATE TABLE IF NOT EXISTS stripe_sandbox_sessions (session_id TEXT PRIMARY KEY, order_reference TEXT NOT NULL, customer_id TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL, created_at BIGINT NOT NULL)')
         execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
         init_inventory(c)
@@ -333,6 +335,22 @@ def order_details(c,r):
     paid=received-refunded
     notice=execute(c,'SELECT status FROM order_notices WHERE order_reference=? ORDER BY created_at DESC,reference DESC LIMIT 1',(r[0],)).fetchone()
     return {'reference':r[0],'request_reference':r[1],'created_at':r[2],**json.loads(r[3]),'total':r[4],'status':r[5],'tax':r[6],'delivery':r[7],'notice_status':notice[0] if notice else 'not_sent','paid':paid,'received':received,'refunded':refunded,'balance':0 if r[5]=='cancelled' else r[4]-paid,'refunds':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3],'reason':p[4]} for p in refunds],'payments':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3]} for p in payments]}
+def stripe_pending(c,ref):
+    return bool(execute(c,"SELECT session_id FROM stripe_live_sessions WHERE order_reference=? AND status='pending'",(ref,)).fetchone())
+def settle_live_session(c,sid):
+    row=execute(c,'SELECT order_reference,amount,status FROM stripe_live_sessions WHERE session_id=?',(sid,)).fetchone()
+    if not row:return 'unknown'
+    ref,amount,old=row
+    execute(c,'SELECT reference FROM commercial_orders WHERE reference=?'+(' FOR UPDATE' if DB_URL else ''),(ref,)).fetchone()
+    row=execute(c,'SELECT order_reference,amount,status FROM stripe_live_sessions WHERE session_id=?',(sid,)).fetchone()
+    if row[2]=='paid':return 'paid'
+    status=stripe_live.verify(sid,ref,amount)
+    if status=='paid':
+        import hashlib
+        key='stripe-'+hashlib.sha256(sid.encode()).hexdigest()
+        execute(c,"INSERT INTO manual_payments VALUES (?,?,?,?,'other') ON CONFLICT(reference) DO NOTHING",(key,ref,int(time.time()),amount))
+    execute(c,'UPDATE stripe_live_sessions SET status=? WHERE session_id=?',(status,sid))
+    return status
 def record_manual_payment(c,data):
     if not isinstance(data,dict) or set(data)!={'reference','amount','method','payment_key'}:raise ValueError('Invalid payment')
     ref=data['reference'];amount=data['amount'];method=data['method'];key=data['payment_key']
@@ -340,6 +358,7 @@ def record_manual_payment(c,data):
     if not DB_URL:execute(c,'BEGIN IMMEDIATE')
     row=execute(c,'SELECT total,status FROM commercial_orders WHERE reference=?'+(' FOR UPDATE' if DB_URL else ''),(ref,)).fetchone()
     if not row or row[1]=='cancelled':raise ValueError('Active order required')
+    if stripe_pending(c,ref):raise ValueError('Resolve pending card checkout first')
     prior=execute(c,'SELECT order_reference,amount,method FROM manual_payments WHERE reference=?',(key,)).fetchone()
     if prior:
         if tuple(prior)!=(ref,amount,method):raise ValueError('Payment key conflict')
@@ -355,6 +374,7 @@ def record_manual_refund(c,data):
     if not DB_URL:execute(c,'BEGIN IMMEDIATE')
     row=execute(c,'SELECT status FROM commercial_orders WHERE reference=?'+(' FOR UPDATE' if DB_URL else ''),(ref,)).fetchone()
     if not row or row[0]!='confirmed':raise ValueError('Confirmed order required')
+    if stripe_pending(c,ref):raise ValueError('Resolve pending card checkout first')
     prior=execute(c,'SELECT order_reference,amount,method,reason FROM manual_refunds WHERE reference=?',(key,)).fetchone()
     if prior:
         if tuple(prior)!=(ref,amount,method,reason.strip()):raise ValueError('Refund key conflict')
@@ -369,6 +389,7 @@ def change_order_status(c,data):
     ref=data['reference']
     row=execute(c,'SELECT status,total FROM commercial_orders WHERE reference=?'+(' FOR UPDATE' if DB_URL else ''),(ref,)).fetchone()
     if not row or row[0]!='confirmed':raise ValueError('Confirmed order required')
+    if stripe_pending(c,ref):raise ValueError('Resolve pending card checkout first')
     paid=execute(c,'SELECT COALESCE(SUM(amount),0) FROM manual_payments WHERE order_reference=?',(ref,)).fetchone()[0]
     paid-=execute(c,'SELECT COALESCE(SUM(amount),0) FROM manual_refunds WHERE order_reference=?',(ref,)).fetchone()[0]
     if data['status']=='cancelled':
@@ -567,7 +588,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not orders:return self.send(404,{'error':'Order not found'})
                     from order_invoice import invoice_pdf
                     return self.send(200,invoice_pdf(orders[0]),'application/pdf')
-                return self.send(200,{'orders':orders,'stripe_sandbox':stripe_sandbox.enabled() and os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')=='pilot'})
+                return self.send(200,{'orders':orders,'stripe_live':stripe_live.launch_enabled(),'stripe_sandbox':stripe_sandbox.enabled() and os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')=='pilot' and not stripe_live.launch_enabled()})
             except Exception:return self.send(503,{'error':'Orders unavailable'})
         if path=='/api/owner/orders':
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
@@ -652,6 +673,58 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(404,{'error':'Not found'})
     def do_POST(self):
         path=urlsplit(self.path).path
+        if path=='/api/stripe/live-webhook':
+            if not stripe_live.enabled() or not os.environ.get('STRIPE_LIVE_WEBHOOK_SECRET','').startswith('whsec_'):return self.send(503,{'error':'Webhook unavailable'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=262144:return self.send(413,{'error':'Invalid size'})
+                event=stripe_live.webhook_event(self.rfile.read(length),self.headers.get('Stripe-Signature',''))
+                if event.get('type') in ('checkout.session.completed','checkout.session.expired'):
+                    with db() as conn:
+                        if not DB_URL:execute(conn,'BEGIN IMMEDIATE')
+                        status=settle_live_session(conn,event['data']['object']['id'])
+                        if status=='unknown':return self.send(503,{'error':'Retry notification'})
+                return self.send(200,{'ok':True})
+            except (ValueError,TypeError,KeyError,AttributeError):return self.send(400,{'error':'Invalid event'})
+            except Exception:return self.send(503,{'error':'Retry notification'})
+        if path in ('/api/customer/stripe-live-start','/api/customer/stripe-live-verify'):
+            if not stripe_live.launch_enabled():return self.send(503,{'error':'Live checkout not enabled'})
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            with MUTEX:
+                now=time.monotonic()
+                recent=[t for t in RATE.get('stripe-live',[]) if now-t<60]
+                if len(recent)>=12:return self.send(429,{'error':'Try again later'})
+                RATE['stripe-live']=recent+[now]
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=2048:raise ValueError('Invalid request')
+                data=json.loads(self.rfile.read(length))
+                with db() as conn:
+                    uid=self.pilot_customer_id(conn)
+                    if not uid:return self.send(401,{'error':'Sign in required'})
+                    if not DB_URL:execute(conn,'BEGIN IMMEDIATE')
+                    if path.endswith('verify'):
+                        sid=data.get('session_id')
+                        if not isinstance(sid,str) or not execute(conn,'SELECT session_id FROM stripe_live_sessions WHERE session_id=? AND customer_id=?',(sid,uid)).fetchone():raise ValueError('Session not found')
+                        return self.send(200,{'status':settle_live_session(conn,sid)})
+                    ref=data.get('reference')
+                    if not isinstance(ref,str) or not re.fullmatch(r'ORD-[A-Za-z0-9_-]{16}',ref):raise ValueError('Invalid order')
+                    if not customer_order_rows(conn,uid,ref):raise ValueError('Order not found')
+                    execute(conn,'SELECT reference FROM commercial_orders WHERE reference=?'+(' FOR UPDATE' if DB_URL else ''),(ref,)).fetchone()
+                    order=order_details(conn,customer_order_rows(conn,uid,ref)[0])
+                    prior=execute(conn,"SELECT session_id,amount FROM stripe_live_sessions WHERE order_reference=? AND status='pending' ORDER BY created_at DESC LIMIT 1",(ref,)).fetchone()
+                    if prior:
+                        status,url=stripe_live.resume(prior[0],ref,prior[1])
+                        if status=='pending':return self.send(200,{'url':url})
+                        settle_live_session(conn,prior[0])
+                        if status=='paid':return self.send(409,{'error':'Previous payment verified. Refresh your order before paying again.'})
+                    count=execute(conn,'SELECT COUNT(*) FROM stripe_live_sessions WHERE order_reference=?',(ref,)).fetchone()[0]
+                    sid,url,amount=stripe_live.create(order,public_index_origin(),idempotency='tdot-live-'+ref+'-'+str(count))
+                    execute(conn,"INSERT INTO stripe_live_sessions VALUES (?,?,?,?,'pending',?)",(sid,ref,uid,amount,int(time.time())))
+                return self.send(200,{'url':url})
+            except (ValueError,TypeError,AttributeError):return self.send(400,{'error':'Payment request unavailable or invalid'})
+            except Exception:return self.send(503,{'error':'Payment service unavailable'})
         if path=='/api/stripe/test-webhook':
             if not stripe_sandbox.enabled() or not os.environ.get('STRIPE_TEST_WEBHOOK_SECRET','').startswith('whsec_'):return self.send(503,{'error':'Sandbox webhook unavailable'})
             try:

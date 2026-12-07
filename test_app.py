@@ -504,3 +504,17 @@ class StripeSandboxTests(unittest.TestCase):
             self.assertEqual(s.webhook_event(raw,'t=1000,v1='+sig,now=1001)['type'],'checkout.session.completed')
             with self.assertRaises(ValueError):s.webhook_event(raw,'t=1000,v1=bad',now=1001)
             with self.assertRaises(ValueError):s.webhook_event(raw,'t=1000,v1='+sig,now=1400)
+
+class StripeLiveGateTests(unittest.TestCase):
+    def test_live_gate_and_balance(self):
+        import stripe_live as s
+        with patch.dict('os.environ',{'STRIPE_LIVE_SECRET_KEY':'rk_live_example','STRIPE_LIVE_ENABLED':'0','STRIPE_LIVE_WEBHOOK_SECRET':'whsec_example'}):
+            self.assertFalse(s.launch_enabled())
+            with self.assertRaises(ValueError):s.create({},'https://example.com')
+        order={'status':'confirmed','total':20000,'balance':20000,'paid':0,'quotation':{'mode':'rental','subtotal':18000}}
+        self.assertEqual(s.amount(order),9000)
+        order.update(paid=9000,balance=11000)
+        self.assertEqual(s.amount(order),11000)
+    def test_live_rejects_sandbox(self):
+        import stripe_live as s
+        with self.assertRaises(ValueError):s.verify('cs_test_example','ORD-example',9000)
