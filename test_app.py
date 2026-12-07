@@ -467,3 +467,20 @@ class LayeredRainbowListingTests(unittest.TestCase):
         html=(app.BASE/'public'/'index.html').read_text()
         self.assertIn('id="layered-rainbow-arch"',html)
         self.assertIn('src="/layered-rainbow-arch.webp"',html)
+
+class StripeSandboxTests(unittest.TestCase):
+    def test_amount_and_mode(self):
+        import stripe_sandbox as s
+        order={'status':'confirmed','total':20000,'balance':20000,'paid':0,'quotation':{'mode':'rental','subtotal':18001}}
+        self.assertEqual(s.amount(order),9001)
+        order['quotation']['mode']='sale'
+        self.assertEqual(s.amount(order),20000)
+        with patch.dict('os.environ',{'STRIPE_SECRET_KEY':'sk_live_fake'}):self.assertFalse(s.enabled())
+    def test_verification(self):
+        import stripe_sandbox as s
+        d={'id':'cs_test_example','livemode':False,'client_reference_id':'ORD-example','metadata':{'order_reference':'ORD-example'},'amount_total':9001,'currency':'cad','payment_status':'paid','status':'complete'}
+        with patch.object(s,'api',return_value=d):
+            self.assertEqual(s.verify('cs_test_example','ORD-example',9001),'paid')
+            with self.assertRaises(ValueError):s.verify('cs_test_example','ORD-example',9002)
+            d['livemode']=True
+            with self.assertRaises(ValueError):s.verify('cs_test_example','ORD-example',9001)

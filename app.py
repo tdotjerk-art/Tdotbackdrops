@@ -1,6 +1,7 @@
 """Test storefront: no payments, bookings or personal information."""
 import json, os, sqlite3, secrets, time, re
 import accounts
+import stripe_sandbox
 import visitor_analytics
 from http.cookies import SimpleCookie
 from threading import BoundedSemaphore
@@ -40,6 +41,7 @@ def execute(conn,sql,args=()):
 def init():
     with db() as c:
         visitor_analytics.init(c,execute)
+        execute(c,'CREATE TABLE IF NOT EXISTS stripe_sandbox_sessions (session_id TEXT PRIMARY KEY, order_reference TEXT NOT NULL, customer_id TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL, created_at BIGINT NOT NULL)')
         execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
         init_inventory(c)
         accounts.init_accounts(c,execute)
@@ -565,7 +567,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not orders:return self.send(404,{'error':'Order not found'})
                     from order_invoice import invoice_pdf
                     return self.send(200,invoice_pdf(orders[0]),'application/pdf')
-                return self.send(200,{'orders':orders})
+                return self.send(200,{'orders':orders,'stripe_sandbox':stripe_sandbox.enabled() and os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')=='pilot'})
             except Exception:return self.send(503,{'error':'Orders unavailable'})
         if path=='/api/owner/orders':
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
@@ -647,6 +649,38 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(404,{'error':'Not found'})
     def do_POST(self):
         path=urlsplit(self.path).path
+        if path in ('/api/customer/stripe-test-start','/api/customer/stripe-test-verify'):
+            if not stripe_sandbox.enabled() or os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')!='pilot':return self.send(503,{'error':'Private Stripe sandbox unavailable'})
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            with MUTEX:
+                now=time.monotonic()
+                recent=[t for t in RATE.get('stripe-sandbox',[]) if now-t<60]
+                if len(recent)>=6:return self.send(429,{'error':'Try again later'})
+                RATE['stripe-sandbox']=recent+[now]
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=2048:raise ValueError('Invalid request')
+                data=json.loads(self.rfile.read(length))
+                with db() as c:
+                    uid=self.pilot_customer_id(c)
+                    if not uid:return self.send(401,{'error':'Sign in to private test account'})
+                    if path.endswith('start'):
+                        ref=data.get('reference')
+                        rows=customer_order_rows(c,uid,ref) if isinstance(ref,str) and re.fullmatch(r'ORD-[A-Za-z0-9_-]{16}',ref) else []
+                        if not rows:raise ValueError('Order not found')
+                        sid,url,amount=stripe_sandbox.create(order_details(c,rows[0]),'https://'+self.headers.get('Host','') if self.headers.get('Host','') in ('tdotbackdrops-test-f87y.onrender.com','tdotbackdrops.com','www.tdotbackdrops.com') else public_index_origin())
+                        execute(c,"INSERT INTO stripe_sandbox_sessions VALUES (?,?,?,?,'pending',?)",(sid,ref,uid,amount,int(time.time())))
+                        return self.send(200,{'url':url})
+                    sid=data.get('session_id')
+                    if not isinstance(sid,str):raise ValueError('Invalid session')
+                    row=execute(c,'SELECT order_reference,amount FROM stripe_sandbox_sessions WHERE session_id=? AND customer_id=?',(sid,uid)).fetchone()
+                    if not row:raise ValueError('Session not found')
+                    status=stripe_sandbox.verify(sid,row[0],row[1])
+                    execute(c,'UPDATE stripe_sandbox_sessions SET status=? WHERE session_id=?',(status,sid))
+                return self.send(200,{'status':status,'test_only':True})
+            except (ValueError,TypeError,AttributeError):return self.send(400,{'error':'Sandbox request unavailable or invalid'})
+            except Exception:return self.send(503,{'error':'Stripe sandbox unavailable'})
         if path=='/api/visitor-event':
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
             if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
@@ -901,4 +935,11 @@ if __name__=='__main__':
     if os.environ.get('GEOAPIFY_API_KEY') and os.environ.get('DELIVERY_DISPATCH_ADDRESS'):
         Thread(target=routing_self_check,daemon=True).start()
     else:print('Delivery routing self-check: configuration unavailable',flush=True)
+    def stripe_self_check():
+        try:
+            if not stripe_sandbox.enabled():print('Stripe sandbox check: test key unavailable',flush=True);return
+            data=stripe_sandbox.api('balance')
+            print('Stripe sandbox check: '+('PASS' if data.get('livemode') is False else 'unexpected mode'),flush=True)
+        except Exception as exc:print('Stripe sandbox check: '+type(exc).__name__,flush=True)
+    Thread(target=stripe_self_check,daemon=True).start()
     ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler).serve_forever()
