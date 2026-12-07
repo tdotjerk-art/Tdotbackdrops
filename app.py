@@ -447,7 +447,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.command!='HEAD':self.wfile.write(body)
     def do_HEAD(self):
         path=urlsplit(self.path).path
-        if path in ('/','/policies','/account','/owner','/robots.txt','/sitemap.xml','/style.css','/health'):return self.do_GET()
+        if path in ('/','/checkout','/policies','/account','/owner','/robots.txt','/sitemap.xml','/style.css','/health'):return self.do_GET()
         return self.send(405,{'error':'Method not allowed'})
     def customer_token(self):
         try:
@@ -671,7 +671,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404,{'error':'Image unavailable'})
         if path=='/layered-rainbow-arch.webp':
             return self.send(200,(BASE/'public'/'layered-rainbow-arch.webp').read_bytes(),'image/webp',cache='public, max-age=86400')
-        files={'/policies':('policies.html','text/html'),'/account':('account.html','text/html'),'/account.js':('account.js','application/javascript'),'/owner':('owner.html','text/html'),'/owner.js':('owner.js','application/javascript'),'/':('index.html','text/html'),'/analytics.js':('analytics.js','application/javascript'),'/app.js':('app.js','application/javascript'),'/style.css':('style.css','text/css')}
+        files={'/policies':('policies.html','text/html'),'/account':('account.html','text/html'),'/account.js':('account.js','application/javascript'),'/owner':('owner.html','text/html'),'/owner.js':('owner.js','application/javascript'),'/':('index.html','text/html'),'/checkout':('index.html','text/html'),'/analytics.js':('analytics.js','application/javascript'),'/app.js':('app.js','application/javascript'),'/style.css':('style.css','text/css')}
         if path in files:
             name,mime=files[path]; return self.send(200,(BASE/'public'/name).read_bytes(),mime+'; charset=utf-8')
         return self.send(404,{'error':'Not found'})

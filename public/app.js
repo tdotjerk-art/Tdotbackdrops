@@ -54,177 +54,21 @@ function syncProductColours(){
  });
 }
 
-function render(){el('products').replaceChildren();const groups=new Map();for(const p of products.filter(p=>!el('category').value||p.category===el('category').value)){const name=p.name.replace(/ — (Small|Medium|Large)$/,'');if(!groups.has(name))groups.set(name,[]);groups.get(name).push(p)}
- for(const [name,items] of groups){const c=node('article','','product'),a=node('a','View concept gallery','gallery-link');a.href='#gallery';c.dataset.productIds=items.map(p=>p.id).join(',');c.append(node('h3',name),a);const sizes=node('details','','size-disclosure');sizes.append(node('summary','View all sizes / dimensions'));for(const p of items){const row=node('div','','size-option');const b=quoteButton([p.id]);row.append(node('p',p.name+' — '+p.size),productColourControls(p),b);sizes.append(row)}if(items.length>1){c.append(node('p','From '+money(Math.min(...items.map(p=>p.sale)))+' purchase · '+money(Math.min(...items.map(p=>p.rental)))+'/day'))}else{c.append(node('p',money(items[0].sale)+' purchase · '+money(items[0].rental)+'/day'));}c.append(sizes);el('products').append(c)}
- syncProductColours();
+const collections=[["Classic Arch Backdrop Package",["BP02-S","BP02-M","BP02-L"],"/gallery/33CD7158-0B0F-4C1C-B7DE-E708CF328CC2.png?preview=1"],["Rectangle Backdrop Package",["BP01-S","BP01-M","BP01-L"],null],["Cake Stand Package",["CS-S","CS-M","CS-L"],null],["Classic Portable Bar",["PB01"],"/gallery/85DC525A-45C7-45DE-A253-A066D2C526DF.png?preview=1"],["Champagne Wall",["CW01"],"/gallery/528D8990-FAEF-483C-ACE4-82E18A08D4B8.png?preview=1"],["Candy Cart",["CC01"],"/gallery/C94CD805-E765-46D7-9CFF-A86E89584CC1.png?preview=1"],["Welcome Stand",["WS01"],"/gallery/109D5548-9C16-4623-9228-8D6282545E4E.png?preview=1"]];
+function collectionUnits(def){return def[1].map(id=>products.find(p=>p.id===id)).filter(Boolean)}
+function render(){const root=el('products');root.replaceChildren();const mode=el('mode').value;
+ for(const def of collections){const [name,ids,img]=def,units=collectionUnits(def);if(units.length!==ids.length||el('category').value&&units[0].category!==el('category').value)continue;
+ const card=node('article','','lux-product');if(img){const photo=node('img');photo.src=img;photo.alt=name+' — illustrative design';photo.loading='lazy';card.append(photo)}else{const art=node('div','','lux-placeholder');art.setAttribute('aria-hidden','true');for(let i=0;i<3;i++){const shape=node('span','',name.startsWith('Cake')?'pedestal':'panel');shape.style.setProperty('--i',i);art.append(shape)}card.append(art)}
+ const body=node('div','','lux-product-body');body.append(node('p',ids.length>1?ids.length+'-PIECE COLLECTION':'SIGNATURE PIECE','lux-kicker'),node('h3',name));const list=node('ul','','lux-contents');for(const p of units)list.append(node('li','1 × '+p.size));body.append(list,node('p','Standard white','lux-muted'),node('p',money(units.reduce((s,p)=>s+p[mode],0))+(mode==='rental'?' / day':' purchase'),'lux-price'));const b=node('button','Add '+(ids.length>1?'package':'to cart'),'lux-action');b.type='button';b.onclick=()=>{const n=Math.min(20,Math.max(...ids.map(id=>cart.get(id)||0))+1);for(const id of ids){cart.set(id,n);chosenColours.set(id,'001')}renderCart();b.textContent='Added ✓';};body.append(b);card.append(body);root.append(card)}
 }
 function colourPicker(id,mode){const wrap=node('div','','colour-picker');const selected=chosenColours.get(id)||'001';const choices=mode==='rental'?colours.slice(0,6):colours;const current=choices.find(c=>c[0]===selected)||choices[0];if(!current)return wrap;chosenColours.set(id,current[0]);const disclosure=node('details','','colour-disclosure');disclosure.append(node('summary','Change colour — '+current.join(' · ')+(current[0]!=='001'?' ('+extraLabel(current[0],mode)+'/unit)':'')));const grid=node('div','','colour-grid');for(const [code,name,hex] of choices){const b=node('button',code+' · '+name+' · '+hex+(code!=='001'?' ('+extraLabel(code,mode)+'/unit)':''),'colour-choice');b.type='button';b.setAttribute('aria-pressed',String(code===current[0]));const sw=node('span','','swatch swatch-'+code);b.prepend(sw);b.onclick=()=>{chosenColours.set(id,code);renderCart()};grid.append(b)}disclosure.append(grid);wrap.append(disclosure);return wrap;}
-function renderCart(){syncProductColours();const mode=el('mode').value;el('dateWrap').hidden=mode!=='rental';el('items').replaceChildren();let total=0,count=0;for(const [id,q] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const picker=colourPicker(id,mode);const code=chosenColours.get(id)||'001';const unit=p[mode]+colourExtra(code,mode);total+=unit*q;count+=q;const l=node('div','','line'),qty=node('input');qty.type='number';qty.min=1;qty.max=20;qty.value=q;qty.setAttribute('aria-label','Quantity for '+p.name);qty.onchange=()=>{cart.set(id,Math.max(1,Math.min(20,Math.trunc(Number(qty.value)||1))));renderCart()};const rm=node('button','Remove');rm.onclick=()=>{cart.delete(id);renderCart()};l.append(node('span',p.name+' — '+money(unit)),qty,rm,picker);el('items').append(l)}el('count').textContent=count;el('total').textContent='Estimated subtotal: '+money(total);const deposits=el('rentalDepositEstimate');deposits.hidden=mode!=='rental'||!count;deposits.textContent='Estimated rental reservation deposit (50% of equipment subtotal): '+money(Math.ceil(total/2))+' · Refundable damage deposit: from $100.00, separate from rental price. Final deposits, tax and delivery confirmed before payment.';el('submit').disabled=!cart.size;syncQuoteButtons();syncProductColours();}
-el('category').onchange=render;el('mode').onchange=renderCart;el('submit').onclick=async()=>{el('submit').disabled=true;el('status').textContent='Calculating estimate…';try{const r=await fetch('/api/test-quotes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:el('mode').value,event_date:el('date').value||null,fulfilment:el('fulfilment').value,postal_code:el('deliveryPostal').value,items:Array.from(cart,([id,qty])=>({id,qty,colour:chosenColours.get(id)||'001'}))})});const d=await r.json();if(!r.ok)throw Error(d.error);el('status').textContent='Estimate reference: '+d.reference+' · '+money(d.subtotal)+' equipment subtotal. '+(Number.isInteger(d.fulfilment?.delivery_fee)?'Estimated fulfilment: '+money(d.fulfilment.delivery_fee)+' · Combined before tax: '+money(d.subtotal+d.fulfilment.delivery_fee)+'. ':'Fulfilment fee to be confirmed. ')+'No payment or booking made. '+({accepted:'Confirmation email accepted by Brevo. Check your inbox.',failed:'Quotation saved, but email could not be requested. View it in My account; do not submit again.',rate_limited:'Quotation saved. Email limit reached; view it in My account.',sign_in_required:'Sign in before creating an estimate to save it to your account and receive a test email.',not_enabled:'Quotation saved; email is not enabled for this account.'}[d.email_status]||'')}catch(e){el('status').textContent=e.message}finally{el('submit').disabled=!cart.size}};
-fetch('/api/catalogue').then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{products=d.products;colours=d.colours||[];for(const cat of new Set(products.map(p=>p.category))){const o=node('option',cat);o.value=cat;el('category').append(o)}restoreReorder();render();renderCart();renderPackages()}).catch(()=>{el('products').textContent='Catalogue unavailable. Refresh to retry.'});
+function renderCart(){const mode=el('mode').value;el('dateWrap').hidden=mode!=='rental';el('items').replaceChildren();let total=0,count=0;
+for(const def of collections){const [name,ids]=def,units=collectionUnits(def);if(units.length!==ids.length)continue;const q=Math.min(...ids.map(id=>cart.get(id)||0));if(!q)continue;const unit=units.reduce((s,p)=>s+p[mode],0);total+=unit*q;count+=q;const l=node('div','','line'),qty=node('input');qty.type='number';qty.min=1;qty.max=20;qty.value=q;qty.setAttribute('aria-label','Quantity for '+name);qty.onchange=()=>{const n=Math.max(1,Math.min(20,Math.trunc(Number(qty.value)||1)));for(const id of ids)cart.set(id,n);renderCart()};const rm=node('button','Remove');rm.type='button';rm.onclick=()=>{for(const id of ids)cart.delete(id);renderCart()};l.append(node('span',name+' — '+money(unit)),qty,rm);el('items').append(l)}
+el('count').textContent=count;el('total').textContent='Estimated equipment subtotal: '+money(total);const deposits=el('rentalDepositEstimate');deposits.hidden=mode!=='rental'||!count;deposits.textContent='Rental deposit: '+money(Math.ceil(total/2))+' · Refundable damage deposit from $100, separate from rental price.';el('submit').disabled=!count;el('request-button').disabled=!count;try{sessionStorage.setItem('tdot-lux-cart',JSON.stringify({mode,items:[...cart]}))}catch{}}
+el('category').onchange=render;el('mode').onchange=()=>{renderCart();render();};el('submit').onclick=async()=>{el('submit').disabled=true;el('status').textContent='Calculating estimate…';try{const r=await fetch('/api/test-quotes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:el('mode').value,event_date:el('date').value||null,fulfilment:el('fulfilment').value,postal_code:el('deliveryPostal').value,items:Array.from(cart,([id,qty])=>({id,qty,colour:chosenColours.get(id)||'001'}))})});const d=await r.json();if(!r.ok)throw Error(d.error);el('status').textContent='Estimate reference: '+d.reference+' · '+money(d.subtotal)+' equipment subtotal. '+(Number.isInteger(d.fulfilment?.delivery_fee)?'Estimated fulfilment: '+money(d.fulfilment.delivery_fee)+' · Combined before tax: '+money(d.subtotal+d.fulfilment.delivery_fee)+'. ':'Fulfilment fee to be confirmed. ')+'No payment or booking made. '+({accepted:'Confirmation email accepted by Brevo. Check your inbox.',failed:'Quotation saved, but email could not be requested. View it in My account; do not submit again.',rate_limited:'Quotation saved. Email limit reached; view it in My account.',sign_in_required:'Sign in before creating an estimate to save it to your account and receive a test email.',not_enabled:'Quotation saved; email is not enabled for this account.'}[d.email_status]||'')}catch(e){el('status').textContent=e.message}finally{el('submit').disabled=!cart.size}};
+fetch('/api/catalogue').then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{products=d.products;colours=d.colours||[];for(const cat of new Set(products.filter(p=>collections.some(d=>d[1].includes(p.id))).map(p=>p.category))){const o=node('option',cat);o.value=cat;el('category').append(o)}restoreCollections();render();renderCart();syncShopMode()}).catch(()=>{el('products').textContent='Catalogue unavailable. Refresh to retry.'});
 
-/* Gallery detail sheet: concept-to-product associations remain unverified. */
-const detail=document.createElement('dialog');
-detail.className='product-detail';
-detail.setAttribute('aria-labelledby','detail-title');
-const close=node('button','Close'); close.type='button'; close.onclick=()=>detail.close();
-const heading=node('h2'); heading.id='detail-title';
-const picture=node('img'); picture.alt='';
-const info=node('div'); const full=node('a','View full-size picture'); full.target='_blank'; full.rel='noopener';
-detail.append(close,heading,picture,full,info); document.body.append(detail);
-detail.addEventListener('click',e=>{if(e.target===detail)detail.close()});
-
-function detailColours(){
- const wrap=node('details','','detail-colours colour-disclosure');wrap.append(node('summary','Choose your colour — tap to view chart'));
- const mode=node('select');mode.setAttribute('aria-label','Colour chart for purchase or rental');
- for(const [v,t] of [['rental','Rental colours'],['sale','Purchase colours']]){const o=node('option',t);o.value=v;mode.append(o)}
- mode.value=el('mode').value;
- const grid=node('div','','colour-grid'),status=node('p');status.setAttribute('role','status');
- let selected='001';
- function draw(){grid.replaceChildren();const choices=mode.value==='rental'?colours.slice(0,6):colours;if(!choices.some(c=>c[0]===selected))selected='001';
- for(const [code,name,hex] of choices){const b=node('button',code+' · '+name+' · '+hex+(' ('+extraLabel(code,mode.value)+')'),'colour-choice');b.type='button';b.setAttribute('aria-pressed',String(code===selected));b.prepend(node('span','','swatch swatch-'+code));b.onclick=()=>{selected=code;draw();wrap.open=false;wrap.querySelector('summary').textContent='Colour '+code+' — '+name+' · '+hex+(code!=='001'?' ('+extraLabel(code,mode.value)+'/unit)':'')+' — change colour'};grid.append(b)}
- const c=choices.find(c=>c[0]===selected);status.textContent=c?'Selected: '+c.join(' · ')+' — choose this same code in your quote cart.':'Colour chart is loading. Reopen the details if necessary.';}
- mode.onchange=()=>{draw();wrap.querySelector('summary').textContent='Choose your colour — tap to view chart'};wrap.append(mode,status,grid,node('p','Digital colour references; actual paint finish may vary.'));draw();return wrap;
-}
-
-function showDetails(title,img,link,items,concept){
- heading.textContent=title; picture.hidden=!img; if(img)picture.src=img;
- full.hidden=!link; if(link)full.href=link;
- info.replaceChildren();
- 
- if(!concept && !items.length){info.append(node('p','Catalogue is loading or unavailable. Close and retry.'));}
- if(items.length)info.append(sizePicker(items));
- for(const p of items){
-  const unit=node('article','','detail-unit');
-  unit.append(node('h3',p.name),node('p','Purchase: '+(p.sale===null?'Request quote':money(p.sale))),node('p','Rental: '+(p.rental===null?'Request quote':money(p.rental)+' / day')));
-  if(p.id){unit.append(productColourControls(p),quoteButton([p.id]));}
-  info.append(unit);
- }
- if(items.length&&!items.some(p=>p.id))info.append(detailColours());
- syncProductColours();
- if(!detail.open)detail.showModal();
-}
-
-const gallerySets={
- 'F334A20F':{name:'Complete White Event Collection',rows:[['Classic arch backdrop trio','24 × 48, 30 × 60, 36 × 72 in',597,195],['Fluted pedestal trio (proposed)','16 in diameter × 30 in high; 20 × 36; 18 × 24',357,120],['Classic portable bar','48 × 20 × 42 in',349,125],['Champagne wall — 24 glasses','36 × 72 in',349,149],['Classic candy cart','48 × 24 × 72 in',549,175],['Welcome stand','60 in high',99,35]],note:'Equipment package total: $2,300 purchase / $799 daily rental. Includes proposed pedestal pricing; flowers, food, drinks, glassware and styling excluded. Larger custom dimensions quoted separately.'},
- '33CD7158':{name:'Classic Arch Backdrop Trio',rows:[['Small','24 × 48 in',149,45],['Medium','30 × 60 in',199,65],['Large','36 × 72 in',249,85]],note:'Three-piece total: $597 purchase / $195 daily rental. Larger 120 × 96 in concept arrangement available by custom quote.'},
- 'C2E18B5B':{name:'Fluted Round Cake Pedestal Trio',rows:[['Short pedestal','18 in diameter × 24 in high',89,30],['Medium pedestal','16 in diameter × 30 in high',119,40],['Tall pedestal','20 in diameter × 36 in high',149,50]],note:'Proposed round-pedestal prices based on existing square-stand rates: $357 purchase / $120 daily rental for all three. Backdrops, cake and flowers excluded.'},
- '85DC525A':{name:'Classic White Portable Bar',rows:[['Standard bar','48 × 20 × 42 in',349,125]],note:'Larger pictured concept: 72 × 24 × 42 in, custom quote. Decorations and drinks excluded.'},
- '528D8990':{name:'White Champagne Display Wall',rows:[['Standard 24-glass wall','36 × 72 in',349,149]],note:'The picture illustrates a larger capacity than the standard unit. Larger version by custom quote. Glassware, drinks and flowers excluded.'},
- 'C94CD805':{name:'Classic White Candy Cart',rows:[['Candy cart with canopy','48 × 24 × 72 in',549,175]],note:'Candy, jars, flowers and serving accessories excluded.'},
- '109D5548':{name:'Arched Welcome Sign Stand',rows:[['Welcome stand','60 in high',99,35]],note:'Flowers and personalized lettering excluded.'},
- 'AF9167B6':{name:'Protective Backdrop Travel Bag Set',rows:[['Small bag','Fits 24 in panel',49,8],['Medium bag','Fits 30 in panel',59,10],['Large bag','Fits 36 in panel',79,12]],note:'Three-bag total: $187 purchase / $30 daily rental. Equipment not included.'},
- 'A0C41DDD':{name:'Custom Event Equipment Design Specifications',rows:[],note:'Reference drawing only; not a rental or sale unit. Concept arch arrangement: 120 × 96 in overall; panel widths 36, 48, 36 in. Round pedestals: 16 × 30, 20 × 36 and 18 × 24 in (diameter × height). Custom bar: 72 × 24 × 42 in. Custom manufacturing: request a quote.'}
-};
-
-const galleryPriceIds={
- 'F334A20F':[['BP02-S','BP02-M','BP02-L'],null,['PB01'],['CW01'],['CC01'],['WS01']],
- '33CD7158':[['BP02-S'],['BP02-M'],['BP02-L']],
- '85DC525A':[['PB01']], '528D8990':[['CW01']], 'C94CD805':[['CC01']], '109D5548':[['WS01']],
- 'AF9167B6':[['TB-S'],['TB-M'],['TB-L']]
-};
-function galleryRows(key,set){return set.rows.map(([name,size],i)=>{const ids=galleryPriceIds[key]?.[i];const matches=ids?.map(id=>products.find(p=>p.id===id));return {name,size,sale:matches?.every(Boolean)?matches.reduce((a,p)=>a+p.sale,0):null,rental:matches?.every(Boolean)?matches.reduce((a,p)=>a+p.rental,0):null}})}
-function galleryNote(set){return set.note.replace(/Equipment package total: \$2,300 purchase \/ \$799 daily rental\. /,'').replace(/Three-piece total: \$597 purchase \/ \$195 daily rental\. /,'').replace(/Proposed round-pedestal prices based on existing square-stand rates: \$357 purchase \/ \$120 daily rental for all three\. /,'Round pedestal pricing requires a custom quote. ').replace(/Three-bag total: \$187 purchase \/ \$30 daily rental\. /,'')}
-document.querySelectorAll('.gallery figure').forEach((figure,i)=>{
- const link=figure.querySelector('a'), img=link.querySelector('img');
- const key=link.getAttribute('href').split('/').pop().split('-')[0];
- const set=gallerySets[key]; if(!set)return;
- const title=set.name;
- const caption=node('figcaption',title+' · View details');figure.append(caption);
- link.setAttribute('aria-label','View details for '+title);
- link.addEventListener('click',e=>{e.preventDefault();showDetails(title,img.src,link.href,galleryRows(key,set),false); if(!set.rows.length)info.replaceChildren(); if(!set.rows.length){const specs=node('details','','size-disclosure');specs.append(node('summary','View design sizes / specifications'),node('p',galleryNote(set)));info.append(specs)}else{const notes=info.querySelector('.size-disclosure');if(notes)notes.append(node('p',galleryNote(set)))} info.append(node('p','CAD before tax. Availability and orders require separate confirmation.'))});
- caption.addEventListener('click',()=>link.click());
-});
-document.getElementById('products').addEventListener('click',e=>{
- const card=e.target.closest('.product');if(!card||e.target.closest('button,a,input,select,details,summary'))return;
- const ids=(card.dataset.productIds||'').split(',');const items=products.filter(p=>ids.includes(p.id));if(items.length)showDetails(card.querySelector('h3').textContent,'','',items,false);
-});
-
-/* Package estimates use existing catalogue IDs and the server-authoritative unit prices. */
-const packages=[
- {name:'Wedding package',ids:['BP02-S','BP02-M','BP02-L','CW01','CS-S','CS-M','CS-L','WS01']},
- {name:'Birthday package',ids:['BP02-S','BP02-M','BP02-L','CS-S','CS-M','CS-L','CC01']},
- {name:'Baby shower package',ids:['BP02-S','BP02-M','BP02-L','CS-S','CS-M','CS-L','WS01']},
- {name:'Corporate package',ids:['BP01-L','PB01','WS01']}
-];
-function renderPackages(){
- const root=el('event-packages');if(!root)return;root.replaceChildren();
- for(const pack of packages){
- const units=pack.ids.map(id=>products.find(p=>p.id===id));if(units.some(p=>!p))continue;
- const card=node('article','','product');card.append(node('h3',pack.name),node('p',units.map(p=>p.name).join(' · ')),node('p',money(units.reduce((a,p)=>a+p.sale,0))+' purchase · '+money(units.reduce((a,p)=>a+p.rental,0))+'/day, standard white'));
- const b=quoteButton(units.map(p=>p.id),'Add package to estimate');card.append(b);root.append(card)
- }
-}
-function initEventPlanner(){
- const section=el('event-planner');if(!section)return;
- const dateInput=el('planner-date'),postal=el('planner-postal'),result=el('planner-result');
- el('planner-apply').onclick=async()=>{
- const value=postal.value.trim().toUpperCase().replace(/\s+/g,'');
- const today=new Date();const localDay=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
- if(!dateInput.value||dateInput.value<localDay){result.textContent='Choose a valid upcoming event date.';return;}
- if(value&&!/^[ABCEGHJ-NPRSTVXY][0-9][ABCEGHJ-NPRSTV-Z][0-9][ABCEGHJ-NPRSTV-Z][0-9]$/.test(value)){result.textContent='Enter a valid Canadian postal code or leave it blank for Grab & Go.';return;}
- el('mode').value='rental';el('date').value=dateInput.value;if(value){el('fulfilment').value='delivery';el('deliveryPostal').value=value;syncFulfilment()}renderCart();
- result.textContent='Event date added to your estimate. '+(value?'Delivery to '+value.slice(0,3)+' '+value.slice(3)+' requires a separate quote. ':'Pickup requested. ')+'Checking inventory…';
- const day=dateInput.value;try{const r=await fetch('/api/availability?date='+encodeURIComponent(day));if(!r.ok)throw Error();const d=await r.json();if(dateInput.value!==day)return;const summary=Array.from(cart,([id,q])=>{const p=products.find(x=>x.id===id);return (p?.name||id)+': '+(Object.hasOwn(d.stock,id)?(d.stock[id]>=q?'quantity available in inventory':'insufficient stock'):'stock not configured')});result.textContent=(summary.length?summary.join(' · '):'Add items to your estimate to check individual stock.')+' — No reservation made. Colour, delivery and availability require final confirmation.';}catch{result.textContent='Inventory check unavailable. No reservation made.';}
- };
- const file=el('design-inspiration');file.onchange=()=>{const f=file.files[0];const out=el('inspiration-status');if(!f){out.textContent='';return}if(!['image/jpeg','image/png','image/webp'].includes(f.type)||f.size>10*1024*1024){file.value='';out.textContent='Choose a JPG, PNG or WebP image under 10 MB.';return}out.textContent='Selected locally: '+f.name+'. This image has not been uploaded or sent.'};
-}
-initEventPlanner();
-
-/* Monthly rental date picker. Availability is checked only for a selected date. */
-function initRentalCalendar(){
- const input=el('planner-date'), result=el('planner-result'), cartDate=el('date');
- if(!input||!result||!cartDate)return;
- const iso=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
- const today=()=>iso(new Date());
- let month=new Date();month=new Date(month.getFullYear(),month.getMonth(),1,12);
- input.min=today();cartDate.min=today();
- const panel=node('div','','rental-calendar');panel.setAttribute('aria-label','Rental calendar');
- const controls=node('div','','calendar-controls'),prev=node('button','Previous'),next=node('button','Next'),title=node('strong');
- prev.type=next.type='button';title.setAttribute('aria-live','polite');controls.append(prev,title,next);
- const grid=node('div','','calendar-grid'),hint=node('p','Select a date to check the stock of items in your estimate. Dates are not confirmed bookings.','calendar-hint');
- panel.append(controls,grid,hint);input.closest('label').after(panel);
- const apply=el('planner-apply');apply.textContent='Check availability and update estimate';
- const intro=el('event-planner').querySelector('p');intro.textContent='Choose your event date, add equipment to your estimate and check configured inventory. All reservations require separate confirmation.';
- let checkedVersion=0;
- function invalidate(){checkedVersion++;result.textContent='Availability not checked for the current selection. Select Check availability to update.'}
- function draw(){
-  title.textContent=new Intl.DateTimeFormat('en-CA',{month:'long',year:'numeric'}).format(month);
-  prev.disabled=iso(month).slice(0,7)<=today().slice(0,7);
-  grid.replaceChildren();
-  for(const day of ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'])grid.append(node('span',day,'calendar-weekday'));
-  for(let i=0;i<month.getDay();i++)grid.append(node('span','','calendar-blank'));
-  const days=new Date(month.getFullYear(),month.getMonth()+1,0,12).getDate();
-  for(let i=1;i<=days;i++){
-   const d=new Date(month.getFullYear(),month.getMonth(),i,12),value=iso(d),b=node('button',String(i),'calendar-day');
-   b.type='button';b.disabled=value<today();b.setAttribute('aria-label',new Intl.DateTimeFormat('en-CA',{dateStyle:'full'}).format(d));b.setAttribute('aria-pressed',String(value===input.value));
-   b.onclick=()=>{input.value=value;cartDate.value=value;el('mode').value='rental';renderCart();draw();apply.click();};grid.append(b);
-  }
- }
- prev.onclick=()=>{if(!prev.disabled){month=new Date(month.getFullYear(),month.getMonth()-1,1,12);draw()}};
- next.onclick=()=>{month=new Date(month.getFullYear(),month.getMonth()+1,1,12);draw()};
- function sync(source,target){if(source.value){const d=new Date(source.value+'T12:00:00');if(Number.isFinite(d.getTime()))month=new Date(d.getFullYear(),d.getMonth(),1,12)}target.value=source.value;invalidate();draw()}
- input.addEventListener('change',()=>sync(input,cartDate));
- cartDate.addEventListener('change',()=>sync(cartDate,input));
- // Discard outdated checks when the cart changes; no stock is held by this page.
- const original=apply.onclick;
- apply.onclick=async()=>{
-  const version=++checkedVersion, selected=input.value, signature=JSON.stringify(Array.from(cart));
-  await original();
-  if(version!==checkedVersion||selected!==input.value||signature!==JSON.stringify(Array.from(cart)))invalidate();
- };
- let previous=JSON.stringify(Array.from(cart));
- const observer=new MutationObserver(()=>{const current=JSON.stringify(Array.from(cart));if(current!==previous){previous=current;invalidate()}});
- observer.observe(el('items'),{childList:true});
- el('mode').addEventListener('change',invalidate);
- draw();
-}
-initRentalCalendar();
-
-function restoreReorder(){
- try{const raw=sessionStorage.getItem('tdot-reorder');if(!raw)return;sessionStorage.removeItem('tdot-reorder');const d=JSON.parse(raw);if(!['sale','rental'].includes(d.mode)||!Array.isArray(d.items))return;el('mode').value=d.mode;el('date').value='';for(const i of d.items.slice(0,20)){if(products.some(p=>p.id===i.id)&&Number.isInteger(i.qty)&&i.qty>=1&&i.qty<=20){cart.set(i.id,i.qty);chosenColours.set(i.id,colours.some(c=>c[0]===i.colour)?i.colour:'001')}}el('status').textContent='Previous items loaded. Review current prices and choose a new rental date if needed.'}catch{}
-}
-
+function restoreCollections(){try{const raw=sessionStorage.getItem('tdot-lux-cart');if(!raw)return;const d=JSON.parse(raw);if(['sale','rental'].includes(d.mode))el('mode').value=d.mode;const saved=new Map(d.items);for(const def of collections){const q=Math.min(...def[1].map(id=>Number(saved.get(id))||0));if(Number.isInteger(q)&&q>=1&&q<=20)for(const id of def[1]){cart.set(id,q);chosenColours.set(id,'001')}}}catch{}}
 let deliveryVersion=0;
 async function syncFulfilment(){
  const v=++deliveryVersion,method=el('fulfilment').value,postal=el('deliveryPostal').value,mode=el('mode').value;
@@ -252,7 +96,7 @@ function updateCheckoutReview(){
  const root=el('checkout-review');root.replaceChildren();
  if(!cart.size){root.append(node('p','Choose equipment above to begin your order.'));return}
  const mode=el('mode').value;root.append(node('p',mode==='rental'?'One-day rental · '+(el('date').value||'Choose event date'):'Purchase'));
- for(const [id,qty] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const colour=colours.find(c=>c[0]===(chosenColours.get(id)||'001'));root.append(node('p',p.name+' × '+qty+' · '+(colour?colour[1]:'White')))}
+ for(const [name,ids] of collections){const qty=Math.min(...ids.map(id=>cart.get(id)||0));if(qty)root.append(node('p',name+' × '+qty))}
  root.append(node('p','Final total including applicable tax and delivery will be confirmed before payment.'));
 }
 new MutationObserver(updateCheckoutReview).observe(el('items'),{childList:true,subtree:true});
@@ -260,4 +104,6 @@ for(const id of ['mode','date','fulfilment'])el(id).addEventListener('change',up
 updateCheckoutReview();
 
 function syncShopMode(){const mode=el('mode').value;document.querySelectorAll('.shop-mode [data-shop-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.shopMode===mode)))}
-document.querySelectorAll('[data-shop-mode]').forEach(b=>b.addEventListener('click',()=>{el('mode').value=b.dataset.shopMode;renderCart();syncFulfilment();syncShopMode()}));el('mode').addEventListener('change',syncShopMode);syncShopMode();
+document.querySelectorAll('[data-shop-mode]').forEach(b=>b.addEventListener('click',()=>{el('mode').value=b.dataset.shopMode;renderCart();render();syncFulfilment();syncShopMode()}));el('mode').addEventListener('change',syncShopMode);syncShopMode();
+
+const checkoutPage=location.pathname==='/checkout';el('showroom').hidden=checkoutPage;el('checkout-page').hidden=!checkoutPage;if(checkoutPage)document.title='Checkout | T Dot Backdrops';
