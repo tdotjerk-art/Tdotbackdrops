@@ -456,3 +456,14 @@ class VisitorAnalyticsTests(unittest.TestCase):
         with self.assertRaises(ValueError):visitor_analytics.record(c,execute,event('colour','private@example.com'),{'sample'},now)
         with self.assertRaises(ValueError):visitor_analytics.record(c,execute,{**view,'email':'private@example.com'},{'sample'},now)
         with self.assertRaises(ValueError):visitor_analytics.record(c,execute,event('heartbeat','/',99),{'sample'},now)
+
+class LayeredRainbowListingTests(unittest.TestCase):
+    def test_featured_rainbow_photo_and_listing(self):
+        import app
+        from PIL import Image
+        with Image.open(app.BASE/'public'/'layered-rainbow-arch.webp') as im:
+            self.assertEqual(im.format,'WEBP')
+            im.load()
+        html=(app.BASE/'public'/'index.html').read_text()
+        self.assertIn('id="layered-rainbow-arch"',html)
+        self.assertIn('src="/layered-rainbow-arch.webp"',html)
