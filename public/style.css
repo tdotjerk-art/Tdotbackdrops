@@ -140,3 +140,11 @@ header nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-e
 
 /* Match featured rainbow image frame to catalogue photography. */
 .luxury-store #layered-rainbow-arch img{background:#eee8df;aspect-ratio:4/5;object-fit:contain;border-radius:8px;max-height:480px;width:100%}
+
+/* Mobile checkout: prevent inherited form input widths from expanding consent. */
+.luxury-store #cart,.luxury-store #request-section,.luxury-store #commercial-form{min-width:0;max-width:100%;box-sizing:border-box}
+.luxury-store #cart #commercial-form .consent-label{display:grid;grid-template-columns:24px minmax(0,1fr);align-items:start;gap:12px;width:100%;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:break-word;font-size:15px;font-weight:400;line-height:1.5;padding:8px 0}
+.luxury-store #cart #commercial-form .consent-label input[type=checkbox]{appearance:auto;-webkit-appearance:checkbox;display:block;width:22px!important;min-width:22px!important;max-width:22px!important;height:22px!important;min-height:22px!important;max-height:22px!important;padding:0!important;margin:2px 0 0!important;box-sizing:border-box;accent-color:#252525}
+.luxury-store #cart input:not([type=checkbox]),.luxury-store #cart select{box-sizing:border-box;min-width:0;max-width:100%}
+.luxury-store [hidden]{display:none!important}
+@media(max-width:700px){.luxury-store #checkout-page{padding:16px 4%}.luxury-store #cart{padding:16px}.luxury-store #cart .line{display:flex;flex-wrap:wrap;gap:8px;min-width:0}.luxury-store #cart .line span{flex:1 1 100%;overflow-wrap:anywhere}.luxury-store #cart .line input[type=number]{width:75px;max-width:75px}.luxury-store #commercial-form{padding:0;box-shadow:none}.luxury-store #cart #request-button{white-space:normal}}
