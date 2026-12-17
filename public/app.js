@@ -60,17 +60,52 @@ function syncProductColours(){
 }
 
 const styledImageNames={'BP01':'rectangle','BP02':'classic','BP03':'rainbow','CS':'square','FP':'fluted','PB01':'bar','CW01':'champagne','CC01':'cart','WS01':'welcome','TB':'travel'};
-const stylingNote='Styled design reference. Balloons, drapery, florals and other decorative accessories are not included unless separately quoted.';
+const stylingNote='Styled design reference. Balloons, drapery, florals and other decorative accessories are for inspiration only and are not sold or rented by T Dot Backdrops.';
 const royalSpecs='Complete seven-piece package: three wave arch sections and four half-round, flat-backed columns. Planned overall size: approximately 12 ft wide × 8 ft high at the highest point. Each upper arch section is 48 in wide × 36 in high, 4 in thick, with a 35 in wide opening. Each column is 60 in high with a nominal 13 in finished diameter. Standard white finish. Custom-made; final dimensions and availability confirmed before ordering. Delivery and installation quoted separately.';
 function productImage(p){if(p.id==='BP04')return '/royal-wave-triple-arch.webp';const key=p.id.replace(/-(S|M|L)$/,'');return styledImageNames[key]?'/styled/'+styledImageNames[key]+'.webp':''}
+// Decorative styling is a local visual concept only; never sent to the order API.
+const eventDesigns=new Map();
+const designPalette=()=>[...colours,['gold','Metallic Gold','#CE9D28'],['silver','Metallic Silver','#B9BDC4'],['rosegold','Rose Gold','#C58E80']];
+const designLayouts=[['none','No balloons'],['left','Left-side garland'],['right','Right-side garland'],['both','Two side garlands'],['arch','Top and side garland']];
+const emptyDesign=()=>({fabric:'none',balloon_layout:'none',balloon_colours:[]});
+const designColour=code=>designPalette().find(c=>c[0]===code);
+function hasDesign(d){return d&&(d.fabric!=='none'||d.balloon_layout!=='none')}
+function designSummary(d){if(!hasDesign(d))return '';return ['Fabric: '+(d.fabric==='none'?'None':designColour(d.fabric)?.[1]||d.fabric),'Balloons: '+(d.balloon_layout==='none'?'None':(designLayouts.find(a=>a[0]===d.balloon_layout)?.[1]||'')+' · '+d.balloon_colours.map(c=>designColour(c)?.[1]||c).join(', '))].join(' · ')}
+function designArt(pid){const d=eventDesigns.get(pid);if(!hasDesign(d))return null;return {fabricHex:designColour(d.fabric)?.[2],balloonLayout:d.balloon_layout,balloonHexes:d.balloon_layout==='none'?[]:d.balloon_colours.map(c=>designColour(c)?.[2]).filter(Boolean)}}
+function designControls(items,wrapper){
+ const panel=node('details','','event-design-controls');panel.open=true;
+ panel.append(node('summary','Design with balloons & fabric'),node('p','Create your own event look. Fabric and balloons are for visual inspiration only. We do not sell or rent decorations.'));
+ const fields=node('div','','event-design-fields');
+ function select(labelText,choices){const label=node('label',labelText),sel=node('select');sel.setAttribute('aria-label',labelText);for(const [v,t] of choices){const o=node('option',t);o.value=v;sel.append(o)}label.append(sel);fields.append(label);return sel}
+ const fabric=select('Fabric draping colour',[['none','No fabric'],...designPalette().map(c=>[c[0],c[1]])]);
+ const layout=select('Balloon arrangement',designLayouts);
+ const balloonGroup=node('div','','event-balloon-fields');balloonGroup.append(node('p','Choose up to three balloon colours'));
+ const balloons=[];
+ for(let i=0;i<3;i++){const label=node('label','Balloon colour '+(i+1)),sel=node('select');sel.setAttribute('aria-label','Balloon colour '+(i+1));for(const [v,t] of [['none','None'],...designPalette().map(c=>[c[0],c[1]])]){const o=node('option',t);o.value=v;sel.append(o)}label.append(sel);balloonGroup.append(label);balloons.push(sel)}
+ fields.append(balloonGroup);
+ const clear=node('button','Clear decorations','outline-action');clear.type='button';
+ const download=node('button','Download design preview','outline-action');download.type='button';
+ download.onclick=()=>{const canvas=wrapper.querySelector('canvas');if(!canvas)return;const product=chosenProduct(items),colour=colours.find(c=>c[0]===(chosenColours.get(product.id)||'001'))||colours[0];window.drawProductPreview(canvas,product,colour,designArt(product.id));canvas.toBlob(blob=>{if(!blob)return;const url=URL.createObjectURL(blob),a=node('a');a.href=url;a.download='Tdot-'+product.id+'-design.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)},'image/png')};
+ const status=node('p','','event-design-summary');status.setAttribute('role','status');
+ panel.append(fields,clear,download,status);wrapper.append(panel);
+ function sync(){const d=eventDesigns.get(chosenProduct(items).id)||emptyDesign();fabric.value=d.fabric;layout.value=d.balloon_layout;balloons.forEach((sel,i)=>sel.value=d.balloon_colours[i]||'none');balloonGroup.hidden=d.balloon_layout==='none';status.textContent=hasDesign(d)?designSummary(d)+' — visual inspiration only.':'No decorative styling selected.'}
+ function apply(){
+  const p=chosenProduct(items),selected=[...new Set(balloons.map(s=>s.value).filter(c=>c!=='none'))];
+  const d={fabric:fabric.value,balloon_layout:layout.value,balloon_colours:layout.value==='none'?[]:selected.length?selected:['001']};
+  eventDesigns.set(p.id,d);previewActive.add(familyKey(p));renderCart();sync();
+ }
+ for(const sel of [fabric,layout,...balloons])sel.onchange=apply;
+ clear.onclick=()=>{const p=chosenProduct(items);eventDesigns.delete(p.id);renderCart();sync()};
+ return {sync,panel};
+}
 const selectedSizes=new Map();
 const previewActive=new Set();
 const configRegistry=new WeakMap();
 const familyKey=p=>p.id.replace(/-(S|M|L)$/,'');
 function chosenProduct(items){return items.find(p=>p.id===selectedSizes.get(familyKey(items[0])))||items[0]}
-function showCatalogueDetails(name,items){
+function showCatalogueDetails(name,items,designMode=false){
  const url=productImage(items[0]);showDetails(name,'',url,[],true);
- const config=buildConfigurator(name,items,true);info.append(config);
+ const config=buildConfigurator(name,items,true);info.append(config);if(designMode){previewActive.add(familyKey(items[0]));config.querySelector(".event-design-controls")?.setAttribute("open","");}
  if(items[0].id==='BP04'){const specs=node('details','','size-disclosure');specs.append(node('summary','Full construction dimensions'),node('p',royalSpecs));info.append(specs)}
  info.append(node('p',stylingNote,'catalogue-disclaimer'));syncConfigurators();
 }
@@ -94,12 +129,17 @@ function buildConfigurator(name,items,modal=false){
  const details=node('p','','config-dimensions');details.setAttribute('role','status');
  const price=node('p','','catalogue-price config-price');
  const quote=quoteButton([items[0].id],'Add selected item to quote');
- sizePick.onchange=()=>{const prev=chosenProduct(items),next=items.find(p=>p.id===sizePick.value);if(!next)return;const current=chosenColours.get(prev.id)||'001';selectedSizes.set(key,next.id);if(!chosenColours.has(next.id))chosenColours.set(next.id,current);previewActive.add(key);renderCart()};
+ sizePick.onchange=()=>{const prev=chosenProduct(items),next=items.find(p=>p.id===sizePick.value);if(!next)return;const current=chosenColours.get(prev.id)||'001';selectedSizes.set(key,next.id);if(!chosenColours.has(next.id))chosenColours.set(next.id,current);if(eventDesigns.has(prev.id)&&!eventDesigns.has(next.id)){const d=eventDesigns.get(prev.id);eventDesigns.set(next.id,{...d,balloon_colours:[...d.balloon_colours]})}previewActive.add(key);renderCart()};
  colorPick.onchange=()=>{const p=chosenProduct(items);chosenColours.set(p.id,colorPick.value);previewActive.add(key);renderCart()};
  root.append(media,note,controls,details,price,quote);
+ let designUi=null;
+ if(['BP01','BP02','BP03','BP04'].includes(key)){
+  if(modal)designUi=designControls(items,root);
+  else{const customize=node('button','Design with balloons & fabric','event-design-open outline-action');customize.type='button';customize.onclick=()=>showCatalogueDetails(name,items,true);root.append(customize);}
+ }
  const pair=key==='FP'?flutedIds:key==='BP02'?trioIds:null;
  if(pair){const box=node('div','','config-trio'),pairText=node('p','Complete set of three','config-trio-title'),rate=node('p',money(packagePrice(pair,'sale'))+' purchase · '+money(packagePrice(pair,'rental'))+'/day','config-trio-rate');box.append(pairText,rate,quoteButton(pair,'Add complete trio to quote'));root.append(box)}
- configRegistry.set(root,{items,photo,canvas,note,styled,live,sizePick,colorPick,swatch,details,price,quote,stage,key,name});
+ configRegistry.set(root,{items,photo,canvas,note,styled,live,sizePick,colorPick,swatch,details,price,quote,stage,key,name,designUi});
  return root;
 }
 function syncConfigurators(){
@@ -118,7 +158,7 @@ function syncConfigurators(){
   const pair=c.key==='FP'?flutedIds:c.key==='BP02'?trioIds:null;const trioRate=root.querySelector('.config-trio-rate');if(pair&&trioRate){const codes=pair.map(id=>chosenColours.get(id)||'001');const sale=packagePrice(pair,'sale')+codes.reduce((sum,co)=>sum+colourExtra(co,'sale'),0);const rent=packagePrice(pair,'rental')+codes.reduce((sum,co)=>sum+colourExtra(co,'rental'),0);trioRate.textContent=money(sale)+' purchase · '+(codes.some(co=>Number(co)>6)?'Purchase only':money(rent)+'/day')+' ('+(codes.every(co=>co==='001')?'standard white':'selected colours')+')';}
   c.quote.dataset.quoteIds=JSON.stringify([p.id]);c.quote.dataset.quoteLabel=c.key==='BP04'?'Add complete Royal Arch to quote':c.items.length>1?'Add selected size to quote':'Add to quote';c.quote.onclick=()=>{if(!cart.has(p.id))cart.set(p.id,1);renderCart()};refreshQuoteButton(c.quote);
   const active=previewActive.has(c.key);c.photo.hidden=active;c.canvas.hidden=!active;c.note.hidden=!active;c.styled.setAttribute('aria-pressed',String(!active));c.live.setAttribute('aria-pressed',String(active));
-  if(active&&typeof window.drawProductPreview==='function')window.drawProductPreview(c.canvas,p,colour);
+  if(active&&typeof window.drawProductPreview==='function')window.drawProductPreview(c.canvas,p,colour,designArt(p.id));if(c.designUi)c.designUi.sync();
  });
 }
 function render(){
@@ -134,7 +174,7 @@ function render(){
 }
 function renderFeaturedRainbow(){const p=products.find(p=>p.id==='BP03'),root=el('rainbow-prices');if(!p||!root)return;root.replaceChildren(node('strong',money(p.sale)+' purchase · '+money(p.rental)+'/day'),node('p','7 ft high × 4 ft wide · Standard white'),quoteButton([p.id],'Add rainbow arch to estimate'));const b=node('button','Preview size and colour','outline-action');b.type='button';b.onclick=()=>{previewActive.add(familyKey(p));showCatalogueDetails(p.name,[p])};root.append(b);}
 function colourPicker(id,mode){const wrap=node('div','','colour-picker');const selected=chosenColours.get(id)||'001';const choices=mode==='rental'?colours.slice(0,6):colours;const current=choices.find(c=>c[0]===selected)||choices[0];if(!current)return wrap;chosenColours.set(id,current[0]);const disclosure=node('details','','colour-disclosure');disclosure.append(node('summary','Change colour — '+current.join(' · ')+(current[0]!=='001'?' ('+extraLabel(current[0],mode)+'/unit)':'')));const grid=node('div','','colour-grid');for(const [code,name,hex] of choices){const b=node('button',code+' · '+name+' · '+hex+(code!=='001'?' ('+extraLabel(code,mode)+'/unit)':''),'colour-choice');b.type='button';b.setAttribute('aria-pressed',String(code===current[0]));const sw=node('span','','swatch swatch-'+code);b.prepend(sw);b.onclick=()=>{chosenColours.set(id,code);const p=products.find(x=>x.id===id);if(p){selectedSizes.set(familyKey(p),id);previewActive.add(familyKey(p))}renderCart()};grid.append(b)}disclosure.append(grid);wrap.append(disclosure);return wrap;}
-function renderCart(){syncProductColours();const mode=el('mode').value;el('dateWrap').hidden=mode!=='rental';el('items').replaceChildren();let total=0,count=0;for(const [id,q] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const picker=colourPicker(id,mode);const code=chosenColours.get(id)||'001';const unit=p[mode]+colourExtra(code,mode);total+=unit*q;count+=q;const l=node('div','','line'),qty=node('input');qty.type='number';qty.min=1;qty.max=20;qty.value=q;qty.setAttribute('aria-label','Quantity for '+p.name);qty.onchange=()=>{cart.set(id,Math.max(1,Math.min(20,Math.trunc(Number(qty.value)||1))));renderCart()};const rm=node('button','Remove');rm.onclick=()=>{cart.delete(id);renderCart()};l.append(node('span',p.name+' — '+money(unit)),qty,rm,picker);el('items').append(l)}const savings=trioDiscount(mode,cart);total-=savings;el('count').textContent=count;el('total').textContent=(savings?'Package savings: '+money(savings)+' · ':'')+'Estimated subtotal: '+money(total);const deposits=el('rentalDepositEstimate');deposits.hidden=mode!=='rental'||!count;deposits.textContent='Estimated rental reservation deposit (50% of equipment subtotal): '+money(Math.ceil(total/2))+' · Refundable damage deposit: from $100.00, separate from rental price. Final deposits, tax and delivery confirmed before payment.';el('submit').disabled=!cart.size;syncQuoteButtons();syncProductColours();}
+function renderCart(){syncProductColours();const mode=el('mode').value;el('dateWrap').hidden=mode!=='rental';el('items').replaceChildren();let total=0,count=0;for(const [id,q] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const picker=colourPicker(id,mode);const code=chosenColours.get(id)||'001';const unit=p[mode]+colourExtra(code,mode);total+=unit*q;count+=q;const l=node('div','','line'),qty=node('input');qty.type='number';qty.min=1;qty.max=20;qty.value=q;qty.setAttribute('aria-label','Quantity for '+p.name);qty.onchange=()=>{cart.set(id,Math.max(1,Math.min(20,Math.trunc(Number(qty.value)||1))));renderCart()};const rm=node('button','Remove');rm.onclick=()=>{cart.delete(id);renderCart()};l.append(node('span',p.name+' — '+money(unit)),qty,rm,picker);if(hasDesign(eventDesigns.get(id))){const design=node('div','','cart-design');design.append(node('p',designSummary(eventDesigns.get(id))+' — inspiration only (not included in your order).'));const edit=node('button','Edit event design','outline-action');edit.type='button';edit.onclick=()=>{selectedSizes.set(familyKey(p),p.id);showCatalogueDetails(p.name,products.filter(x=>familyKey(x)===familyKey(p)),true)};design.append(edit);l.append(design)}el('items').append(l)}const savings=trioDiscount(mode,cart);total-=savings;el('count').textContent=count;el('total').textContent=(savings?'Package savings: '+money(savings)+' · ':'')+'Estimated subtotal: '+money(total);const deposits=el('rentalDepositEstimate');deposits.hidden=mode!=='rental'||!count;deposits.textContent='Estimated rental reservation deposit (50% of equipment subtotal): '+money(Math.ceil(total/2))+' · Refundable damage deposit: from $100.00, separate from rental price. Final deposits, tax and delivery confirmed before payment.';el('submit').disabled=!cart.size;syncQuoteButtons();syncProductColours();}
 el('category').onchange=render;el('mode').onchange=renderCart;el('submit').onclick=async()=>{el('submit').disabled=true;el('status').textContent='Calculating estimate…';try{const r=await fetch('/api/test-quotes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:el('mode').value,event_date:el('date').value||null,fulfilment:el('fulfilment').value,postal_code:el('deliveryPostal').value,items:Array.from(cart,([id,qty])=>({id,qty,colour:chosenColours.get(id)||'001'}))})});const d=await r.json();if(!r.ok)throw Error(d.error);el('status').textContent='Estimate reference: '+d.reference+' · '+money(d.subtotal)+' equipment subtotal. '+(Number.isInteger(d.fulfilment?.delivery_fee)?'Estimated fulfilment: '+money(d.fulfilment.delivery_fee)+' · Combined before tax: '+money(d.subtotal+d.fulfilment.delivery_fee)+'. ':'Fulfilment fee to be confirmed. ')+'No payment or booking made. '+({accepted:'Confirmation email accepted by Brevo. Check your inbox.',failed:'Quotation saved, but email could not be requested. View it in My account; do not submit again.',rate_limited:'Quotation saved. Email limit reached; view it in My account.',sign_in_required:'Sign in before creating an estimate to save it to your account and receive a test email.',not_enabled:'Quotation saved; email is not enabled for this account.'}[d.email_status]||'')}catch(e){el('status').textContent=e.message}finally{el('submit').disabled=!cart.size}};
 fetch('/api/catalogue').then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{products=d.products;colours=d.colours||[];for(const cat of new Set(products.map(p=>p.category))){const o=node('option',cat);o.value=cat;el('category').append(o)}restoreReorder();render();renderFeaturedRainbow();renderCart();renderPackages()}).catch(()=>{el('products').textContent='Catalogue unavailable. Refresh to retry.'});
 
@@ -332,7 +372,7 @@ function updateCheckoutReview(){
  if(!cart.size){root.append(node('p','Choose equipment above to begin your order.'));return}
  const mode=el('mode').value;root.append(node('p',mode==='rental'?'One-day rental · '+(el('date').value||'Choose event date'):'Purchase'));
  for(const [id,qty] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const colour=colours.find(c=>c[0]===(chosenColours.get(id)||'001'));root.append(node('p',p.name+' × '+qty+' · '+(colour?colour[1]:'White')))}
- root.append(node('p','Final total including applicable tax and delivery will be confirmed before payment.'));
+ root.append(node('p','Final total including applicable tax and delivery will be confirmed before payment.'));if([...cart.keys()].some(id=>hasDesign(eventDesigns.get(id))))root.append(node('p','Fabric and balloons are visual inspiration only and are not included in your order.'));
 }
 new MutationObserver(updateCheckoutReview).observe(el('items'),{childList:true,subtree:true});
 for(const id of ['mode','date','fulfilment'])el(id).addEventListener('change',updateCheckoutReview);

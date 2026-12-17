@@ -16,7 +16,7 @@
   const n=parseInt(hex.slice(1),16), channels=[n>>16,(n>>8)&255,n&255];
   return '#'+channels.map(v=>Math.round(v+(to-v)*a).toString(16).padStart(2,'0')).join('');
  };
- function draw(canvas,p,colour){
+ function draw(canvas,p,colour,design=null){
   if(!canvas||!p||!colour)return;
   const ctx=canvas.getContext('2d');if(!ctx)return;
   const W=720,H=540;canvas.width=W;canvas.height=H;
@@ -24,6 +24,16 @@
   const scale=Math.min(420/max[0],335/max[1]),w=d[0]*scale,h=d[1]*scale,x=(W-w)/2,y=base-h;
   const finish=colour[2],dark=mix(finish,0,.27),line=mix(finish,0,.42),light=mix(finish,255,.28);
   const bg=ctx.createLinearGradient(0,0,0,H);bg.addColorStop(0,'#f8f5ee');bg.addColorStop(.78,'#f1e9dc');bg.addColorStop(1,'#e8dfd0');ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+  // Optional fabric is shown as room draping, not as a change to the product finish.
+  if(design?.fabricHex){
+   const f=design.fabricHex;
+   ctx.fillStyle=mix(f,0,.16);ctx.fillRect(0,0,W,base);
+   for(let i=0;i<30;i++){
+    const xx=i*W/30,ww=W/30+1,g=ctx.createLinearGradient(xx,0,xx+ww,0);
+    g.addColorStop(0,mix(f,0,.29));g.addColorStop(.23,mix(f,255,.25));g.addColorStop(.51,f);g.addColorStop(.83,mix(f,0,.32));g.addColorStop(1,mix(f,0,.11));
+    ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(xx,0);ctx.bezierCurveTo(xx+4,base*.35,xx-6,base*.75,xx-2,base);ctx.lineTo(xx+ww,base);ctx.bezierCurveTo(xx+ww-3,base*.66,xx+ww+2,base*.28,xx+ww,0);ctx.closePath();ctx.fill();
+   }
+  }
   const floor=ctx.createLinearGradient(0,base-3,0,H);floor.addColorStop(0,'#e6ded0');floor.addColorStop(1,'#f2ece3');ctx.fillStyle=floor;ctx.fillRect(0,base, W,H-base);
   ctx.save();ctx.globalAlpha=.2;ctx.filter='blur(10px)';ctx.fillStyle='#554b3c';ctx.beginPath();ctx.ellipse(W/2,base+5,Math.min(240,w*.57+15),12,0,0,Math.PI*2);ctx.fill();ctx.restore();
   const gradient=(xx,ww,c=finish)=>{const g=ctx.createLinearGradient(xx,0,xx+ww,0);g.addColorStop(0,mix(c,0,.13));g.addColorStop(.2,mix(c,255,.1));g.addColorStop(.65,c);g.addColorStop(1,mix(c,0,.2));return g};
@@ -66,13 +76,40 @@
    // Fit width is known; bag height is illustrative, not a published dimension.
    const bag=finish;path(c=>c.roundRect(x,y,w,h,12),gradient(x,w,bag));rect(x+12,y+16,w-24,h-30,mix(bag,0,.08),dark);ctx.strokeStyle=dark;ctx.lineWidth=8;ctx.beginPath();ctx.roundRect(x+w*.35,y-22,w*.3,29,10);ctx.stroke();rect(x+6,y+8,4,h-16,dark,null);
   }
+  // Organic, deterministic balloon garlands with individually shaded balloons.
+  if(design?.balloonHexes?.length && design.balloonLayout!=='none'){
+   const palette=design.balloonHexes, layout=design.balloonLayout, points=[];
+   const seed=(i,n)=>{const v=Math.sin(i*37.719+n*17.449)*43758.5453;return v-Math.floor(v)};
+   const push=(xx,yy,index)=>points.push({x:xx+(seed(index,1)-.5)*24,y:yy+(seed(index,2)-.5)*22,r:12+seed(index,3)*19,i:index});
+   const left=Math.max(69,x-25),right=Math.min(W-69,x+w+25),top=Math.max(58,y+3);
+   function column(xx,start,end,offset){const n=10;for(let i=0;i<n;i++) {const t=i/(n-1);push(xx+Math.sin(t*Math.PI*2)*15,start+(end-start)*t,offset+i);push(xx-19*Math.cos(t*Math.PI),start+(end-start)*t+8,offset+i+40)}}
+   if(layout==='left'||layout==='both')column(left,top,base-17,0);
+   if(layout==='right'||layout==='both')column(right,top,base-17,100);
+   if(layout==='arch'){
+    for(let i=0;i<23;i++){const t=i/22,xx=left+(right-left)*t,yy=top+Math.sin(t*Math.PI)*-27;push(xx,yy,200+i);}
+    column(left,top+15,base-18,300);
+   }
+   // Large balloons first and smaller accents on top.
+   points.sort((a,b)=>b.r-a.r);
+   for(const b of points){
+    const color=palette[b.i%palette.length],rx=b.r,ry=rx*1.12;
+    ctx.save();ctx.translate(b.x,b.y);ctx.rotate((seed(b.i,4)-.5)*.58);
+    ctx.shadowColor='#00000026';ctx.shadowBlur=5;ctx.shadowOffsetY=3;
+    const g=ctx.createRadialGradient(-rx*.34,-ry*.42,1,0,0,rx*1.2);
+    g.addColorStop(0,mix(color,255,.84));g.addColorStop(.25,mix(color,255,.36));g.addColorStop(.61,color);g.addColorStop(1,mix(color,0,.34));
+    ellipse(0,0,rx,ry,g,mix(color,0,.15));ctx.shadowColor='transparent';
+    ctx.fillStyle='rgba(255,255,255,.5)';ctx.beginPath();ctx.ellipse(-rx*.28,-ry*.43,rx*.22,ry*.12,-.4,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle=mix(color,0,.23);ctx.beginPath();ctx.moveTo(-2,ry-1);ctx.lineTo(-5,ry+5);ctx.lineTo(5,ry+5);ctx.lineTo(2,ry-1);ctx.fill();ctx.restore();
+   }
+  }
   // Dimension rulers communicate actual width and height where published.
   ctx.strokeStyle='#65756d';ctx.fillStyle='#45564f';ctx.lineWidth=1.4;ctx.font='bold 15px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
   function dim(x1,y1,x2,y2,label,vertical=false){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);if(vertical){ctx.moveTo(x1-5,y1);ctx.lineTo(x1+5,y1);ctx.moveTo(x2-5,y2);ctx.lineTo(x2+5,y2)}else{ctx.moveTo(x1,y1-5);ctx.lineTo(x1,y1+5);ctx.moveTo(x2,y2-5);ctx.lineTo(x2,y2+5)}ctx.stroke();ctx.save();ctx.translate((x1+x2)/2,(y1+y2)/2);if(vertical)ctx.rotate(-Math.PI/2);ctx.fillStyle='#45564f';ctx.fillText(label,0,vertical?-13:15);ctx.restore()}
   const widthLabel=id==='BP04'?'12 ft W':id==='FP'?d[0]+' in Ø':id==='TB'?d[0]+' in panel fit':d[0]+' in W';
   if(id!=='WS01')dim(x,base+36,x+w,base+36,widthLabel);
-  if(id!=='TB')dim(x-30,y,x-30,base,id==='BP04'?'Approx. 8 ft H':d[1]+' in H',true);
-  canvas.setAttribute('aria-label',p.name+' in '+colour[1]+', '+p.size+'. Illustrative size and colour preview.');
+  if(id!=='TB'&&!design?.balloonHexes?.length)dim(x-30,y,x-30,base,id==='BP04'?'Approx. 8 ft H':d[1]+' in H',true);
+  canvas.setAttribute('aria-label',p.name+' in '+colour[1]+', '+p.size+'. Illustrative size and colour preview.'+(design?' Fabric and balloon styling concept.':''));
  }
  window.drawProductPreview=draw;
 })();
+
