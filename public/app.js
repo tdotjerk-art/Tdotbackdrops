@@ -115,6 +115,7 @@ function syncConfigurators(){
   c.colorPick.value=code;c.swatch.style.backgroundColor=colour[2];
   c.details.textContent=p.size+' · '+colour[1];
   c.price.textContent=(c.items.length>1?'One item: ':'')+money(p.sale+colourExtra(code,'sale'))+' purchase · '+(Number(code)>6?'Purchase only':money(p.rental+colourExtra(code,'rental'))+'/day');
+  const pair=c.key==='FP'?flutedIds:c.key==='BP02'?trioIds:null;const trioRate=root.querySelector('.config-trio-rate');if(pair&&trioRate){const codes=pair.map(id=>chosenColours.get(id)||'001');const sale=packagePrice(pair,'sale')+codes.reduce((sum,co)=>sum+colourExtra(co,'sale'),0);const rent=packagePrice(pair,'rental')+codes.reduce((sum,co)=>sum+colourExtra(co,'rental'),0);trioRate.textContent=money(sale)+' purchase · '+(codes.some(co=>Number(co)>6)?'Purchase only':money(rent)+'/day')+' ('+(codes.every(co=>co==='001')?'standard white':'selected colours')+')';}
   c.quote.dataset.quoteIds=JSON.stringify([p.id]);c.quote.dataset.quoteLabel=c.key==='BP04'?'Add complete Royal Arch to quote':c.items.length>1?'Add selected size to quote':'Add to quote';c.quote.onclick=()=>{if(!cart.has(p.id))cart.set(p.id,1);renderCart()};refreshQuoteButton(c.quote);
   const active=previewActive.has(c.key);c.photo.hidden=active;c.canvas.hidden=!active;c.note.hidden=!active;c.styled.setAttribute('aria-pressed',String(!active));c.live.setAttribute('aria-pressed',String(active));
   if(active&&typeof window.drawProductPreview==='function')window.drawProductPreview(c.canvas,p,colour);
