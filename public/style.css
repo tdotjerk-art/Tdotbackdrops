@@ -109,3 +109,24 @@ header nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-e
 
 /* Photo-led customer catalogue */
 .storefront #products{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;gap:20px}.storefront #products .catalogue-product{padding:14px;gap:8px;min-width:0;overflow:hidden;box-shadow:0 4px 18px #21483f0a;cursor:default}.storefront #products .catalogue-preview{display:block;width:100%;padding:0;margin:0;border:0!important;background:#f3e8dd!important;overflow:hidden;border-radius:10px;align-self:stretch;cursor:zoom-in}.catalogue-image{display:block;width:100%;aspect-ratio:1/1;height:auto;object-fit:contain;transition:transform .2s ease}.catalogue-preview:hover .catalogue-image{transform:scale(1.025)}.catalogue-product h3{margin:6px 0 0;font-size:18px;line-height:1.3}.catalogue-product .catalogue-price{font-weight:750;color:#21483f;margin:2px 0;font-size:15px}.catalogue-product .catalogue-size{font-size:13px;margin:0}.catalogue-product .size-disclosure{margin:4px 0}.catalogue-product>.quote-add{width:100%;margin-top:auto}.catalogue-disclaimer{font-size:13px;color:#59635e;margin:12px 0}.storefront .hero img{max-height:460px;object-fit:cover;aspect-ratio:1/1}.featured-rainbow img{max-width:420px;aspect-ratio:1/1;object-fit:cover}.gallery img{aspect-ratio:1/1;object-fit:contain}.gallery figure:first-child img{aspect-ratio:16/9;object-fit:contain}.product-detail>img{max-height:46dvh}@media(max-width:880px){.storefront #products{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}}@media(max-width:500px){.storefront #products{grid-template-columns:minmax(0,1fr)}.storefront #products .catalogue-product{padding:12px}.storefront .hero img{max-height:300px}}
+
+/* Interactive product configuration */
+.product-configurator{display:flex;flex-direction:column;gap:10px;min-width:0}
+.storefront #products .config-stage,.product-detail .config-stage{display:block;width:100%;border:0!important;padding:0;background:#f3eee4!important;overflow:hidden;border-radius:10px;margin:0}
+.config-stage .catalogue-image{aspect-ratio:1/1;object-fit:contain}
+.config-canvas{width:100%;height:auto;display:block;aspect-ratio:4/3;object-fit:contain;background:#f3eee4}
+.config-views{display:flex;gap:6px;margin-top:7px}
+.storefront .config-views .config-view,.product-detail .config-views .config-view{flex:1;margin:0;padding:8px 6px;font-size:12px;line-height:1.25;border:1px solid #bcc7bf!important;background:#fff!important;color:#21483f!important;white-space:normal}
+.storefront .config-views .config-view[aria-pressed=true],.product-detail .config-views .config-view[aria-pressed=true]{background:#21483f!important;color:#fff!important;border-color:#21483f!important}
+.config-controls{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.config-controls .config-label{font-size:13px;font-weight:700;color:#21483f;display:block;margin:0}
+.config-controls select{width:100%;min-width:0;max-width:100%;font-size:14px;min-height:42px;margin-top:3px}
+.config-colour-row{display:flex;align-items:center;gap:8px}.config-colour-row select{flex:1}
+.config-swatch{display:block;width:28px;height:28px;flex:none;border:1px solid #9c9c91;border-radius:6px;box-shadow:inset 0 0 0 2px #ffffff70}
+.catalogue-product .config-note,.product-detail .config-note{font-size:12px;line-height:1.4;margin:0;color:#606b64;text-align:center}
+.catalogue-product .config-dimensions,.product-detail .config-dimensions{font-size:13px;color:#4c5e53;font-weight:600;margin:0;line-height:1.3}
+.config-price{margin:0!important;font-weight:750;color:#21483f}
+.product-configurator>.quote-add{width:100%;align-self:stretch;margin:0}
+.config-trio{border-top:1px solid #ddd9cf;padding-top:10px;margin-top:2px}.config-trio p{margin:0 0 5px}.config-trio-title{font-size:13px;font-weight:750;color:#21483f}.config-trio-rate{font-size:13px;font-weight:600}.config-trio .quote-add{width:100%}
+.product-detail .product-configurator{clear:both;padding:10px 0}.product-detail .config-stage{cursor:default}.product-detail .config-stage .catalogue-image,.product-detail .config-canvas{max-height:48dvh;object-fit:contain}.product-detail .config-views{max-width:100%}.product-detail .config-controls{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+@media(max-width:500px){.product-detail .config-controls{grid-template-columns:1fr}.config-controls select{font-size:16px}}
