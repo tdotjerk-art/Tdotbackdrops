@@ -56,6 +56,14 @@
     "rental": 19999
   },
   {
+    "id": "BP04",
+    "name": "Royal Wave Triple Arch Backdrop",
+    "category": "Backdrops",
+    "size": "12 ft wide · four 60 in high × 13 in wide columns",
+    "sale": 249999,
+    "rental": 59999
+  },
+  {
     "id": "CS-S",
     "name": "Square cake stand — Small",
     "category": "Cake stands",
