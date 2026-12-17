@@ -58,8 +58,27 @@ function syncProductColours(){
  });
 }
 
-function render(){el('products').replaceChildren();const groups=new Map();for(const p of products.filter(p=>!el('category').value||p.category===el('category').value)){const name=p.name.replace(/ — (Small|Medium|Large)$/,'');if(!groups.has(name))groups.set(name,[]);groups.get(name).push(p)}
- for(const [name,items] of groups){const c=node('article','','product'),a=node('a','View concept gallery','gallery-link');a.href='#gallery';c.dataset.productIds=items.map(p=>p.id).join(',');c.append(node('h3',name));if(items[0].id==='BP04'){const image=node('img','','royal-arch-image');image.src='/royal-wave-triple-arch.webp';image.alt='White Royal Wave Triple Arch with four columns, styled with green, white and gold balloons';image.width=1298;image.height=1212;image.loading='lazy';image.decoding='async';c.append(image,node('p','Styled design reference. Balloons, drapery, florals and decorative lighting are not included unless separately quoted.','royal-arch-note'),node('p','Complete seven-piece package: three wave arch sections and four half-round, flat-backed columns. Planned overall size: approximately 12 ft wide × 8 ft high at the highest point. Each upper arch section is 48 in wide × 36 in high, 4 in thick, with a 35 in wide opening. Each column is 60 in high with a nominal 13 in finished diameter. Standard white finish. Custom-made; final dimensions and availability confirmed before ordering. Delivery and installation quoted separately.'));}else{c.append(a)}const sizes=node('details','','size-disclosure');sizes.append(node('summary','View all sizes / dimensions'));for(const p of items){const row=node('div','','size-option');const b=quoteButton([p.id]);row.append(node('p',p.name+' — '+p.size),productColourControls(p),b);sizes.append(row)}if(items.length>1){c.append(node('p','From '+money(Math.min(...items.map(p=>p.sale)))+' purchase · '+money(Math.min(...items.map(p=>p.rental)))+'/day'))}else{c.append(node('p',money(items[0].sale)+' purchase · '+money(items[0].rental)+'/day'));}c.append(sizes);if(items[0].id==='BP04')c.append(quoteButton(['BP04'],'Add complete Royal Arch to quote'));el('products').append(c)}
+const styledImageNames={'BP01':'rectangle','BP02':'classic','BP03':'rainbow','CS':'square','FP':'fluted','PB01':'bar','CW01':'champagne','CC01':'cart','WS01':'welcome','TB':'travel'};
+const stylingNote='Styled design reference. Balloons, drapery, florals and other decorative accessories are not included unless separately quoted.';
+const royalSpecs='Complete seven-piece package: three wave arch sections and four half-round, flat-backed columns. Planned overall size: approximately 12 ft wide × 8 ft high at the highest point. Each upper arch section is 48 in wide × 36 in high, 4 in thick, with a 35 in wide opening. Each column is 60 in high with a nominal 13 in finished diameter. Standard white finish. Custom-made; final dimensions and availability confirmed before ordering. Delivery and installation quoted separately.';
+function productImage(p){if(p.id==='BP04')return '/royal-wave-triple-arch.webp';const key=p.id.replace(/-(S|M|L)$/,'');return styledImageNames[key]?'/styled/'+styledImageNames[key]+'.webp':''}
+function showCatalogueDetails(name,items){const url=productImage(items[0]);showDetails(name,url,url,items,false);if(url){picture.alt=name+' — styled event design';info.prepend(node('p',stylingNote));}if(items[0].id==='BP04')info.prepend(node('p',royalSpecs));}
+function render(){
+ el('products').replaceChildren();const groups=new Map();
+ for(const p of products.filter(p=>!el('category').value||p.category===el('category').value)){const name=p.name.replace(/ — (Small|Medium|Large)$/,'');if(!groups.has(name))groups.set(name,[]);groups.get(name).push(p)}
+ for(const [name,items] of groups){
+  const c=node('article','','product catalogue-product');c.dataset.productIds=items.map(p=>p.id).join(',');
+  const url=productImage(items[0]);if(url){const preview=node('button','','catalogue-preview');preview.type='button';preview.setAttribute('aria-label','View details for '+name);const img=node('img','','catalogue-image');img.src=url;img.alt=name+' styled with colourful balloons';img.width=960;img.height=960;img.loading='lazy';img.decoding='async';preview.append(img);preview.onclick=()=>showCatalogueDetails(name,items);c.append(preview);}
+  c.append(node('h3',name));const multi=items.length>1;
+  const sale=multi?Math.min(...items.map(p=>p.sale)):items[0].sale, rental=multi?Math.min(...items.map(p=>p.rental)):items[0].rental;
+  c.append(node('p',(multi?'From ':'')+money(sale)+' purchase · '+money(rental)+'/day','catalogue-price'));
+  if(items[0].id==='BP04')c.append(node('p','Complete 7-piece package · Approx. 12 ft wide × 8 ft high','catalogue-size'));
+  else if(!multi)c.append(node('p',items[0].size,'catalogue-size'));
+  const sizes=node('details','','size-disclosure');sizes.append(node('summary',multi?'Choose size and colour':'Dimensions and colour'));
+  if(items[0].id==='BP04')sizes.append(node('p',royalSpecs));
+  for(const p of items){const row=node('div','','size-option');row.append(node('p',p.name+' — '+p.size),productColourControls(p),quoteButton([p.id]));sizes.append(row)}
+  c.append(sizes);if(!multi)c.append(quoteButton([items[0].id],items[0].id==='BP04'?'Add complete Royal Arch to quote':'Add to quote'));el('products').append(c);
+ }
  syncProductColours();
 }
 function renderFeaturedRainbow(){const p=products.find(p=>p.id==='BP03'),root=el('rainbow-prices');if(!p||!root)return;root.replaceChildren(node('strong',money(p.sale)+' purchase · '+money(p.rental)+'/day'),node('p','7 ft high × 4 ft wide · Standard white'),quoteButton([p.id],'Add rainbow arch to estimate'));}
@@ -93,7 +112,7 @@ function detailColours(){
 }
 
 function showDetails(title,img,link,items,concept){
- heading.textContent=title; picture.hidden=!img; if(img)picture.src=img;
+ heading.textContent=title; picture.alt=title+' — styled event design'; picture.hidden=!img; if(img)picture.src=img;
  full.hidden=!link; if(link)full.href=link;
  info.replaceChildren();
  
@@ -131,19 +150,20 @@ const galleryPriceIds={
 };
 function galleryRows(key,set){return set.rows.map(([name,size],i)=>{const ids=galleryPriceIds[key]?.[i];const matches=ids?.map(id=>products.find(p=>p.id===id));return {name,size,sale:matches?.every(Boolean)?packagePrice(ids,'sale'):null,rental:matches?.every(Boolean)?packagePrice(ids,'rental'):null}})}
 function galleryNote(set){return set.note.replace(/Equipment package total: \$2,300 purchase \/ \$799 daily rental\. /,'').replace(/Three-piece total: \$597 purchase \/ \$195 daily rental\. /,'').replace(/Proposed round-pedestal prices based on existing square-stand rates: \$357 purchase \/ \$120 daily rental for all three\. /,'Round pedestal pricing requires a custom quote. ').replace(/Three-bag total: \$187 purchase \/ \$30 daily rental\. /,'')}
+const styledGallery={'33CD7158':'classic','C2E18B5B':'fluted','C94CD805':'cart','528D8990':'champagne','85DC525A':'bar','109D5548':'welcome','AF9167B6':'travel'};
 document.querySelectorAll('.gallery figure').forEach((figure,i)=>{
  const link=figure.querySelector('a'), img=link.querySelector('img');
  const key=link.getAttribute('href').split('/').pop().split('-')[0];
  const set=gallerySets[key]; if(!set)return;
- const title=set.name;
+ const title=set.name; const styled=styledGallery[key];if(styled){img.src='/styled/'+styled+'.webp';img.alt=title+' — styled with colourful balloons';}
  const caption=node('figcaption',title+' · View details');figure.append(caption);
  link.setAttribute('aria-label','View details for '+title);
- link.addEventListener('click',e=>{e.preventDefault();showDetails(title,img.src,link.href,galleryRows(key,set),false); if(key==='33CD7158'||key==='C2E18B5B'){const ids=key==='33CD7158'?trioIds:flutedIds;const price=packagePrice(ids,'sale'),rent=packagePrice(ids,'rental');if(price!==null&&rent!==null){const saving=trioDiscount('sale',new Map(ids.map(id=>[id,1])));const bundle=node('article','','detail-unit');bundle.append(node('h3','Complete three-piece package'),node('p','Purchase: '+money(price)+' · Rental: '+money(rent)+' / day'),node('p','Includes all three pieces in standard white'+(saving?' · Save '+money(saving)+' on purchase':'')),quoteButton(ids,'Add complete trio to estimate'));info.prepend(bundle)}} if(!set.rows.length)info.replaceChildren(); if(!set.rows.length){const specs=node('details','','size-disclosure');specs.append(node('summary','View design sizes / specifications'),node('p',galleryNote(set)));info.append(specs)}else{const notes=info.querySelector('.size-disclosure');if(notes)notes.append(node('p',galleryNote(set)))} info.append(node('p','CAD before tax. Availability and orders require separate confirmation.'))});
+ link.addEventListener('click',e=>{e.preventDefault();showDetails(title,img.src,styled?img.src:link.href,galleryRows(key,set),false);if(styled){const orig=node('a','View original design reference');orig.href=link.href;orig.target='_blank';orig.rel='noopener';info.prepend(node('p',stylingNote),orig);} if(key==='33CD7158'||key==='C2E18B5B'){const ids=key==='33CD7158'?trioIds:flutedIds;const price=packagePrice(ids,'sale'),rent=packagePrice(ids,'rental');if(price!==null&&rent!==null){const saving=trioDiscount('sale',new Map(ids.map(id=>[id,1])));const bundle=node('article','','detail-unit');bundle.append(node('h3','Complete three-piece package'),node('p','Purchase: '+money(price)+' · Rental: '+money(rent)+' / day'),node('p','Includes all three pieces in standard white'+(saving?' · Save '+money(saving)+' on purchase':'')),quoteButton(ids,'Add complete trio to estimate'));info.prepend(bundle)}} if(!set.rows.length)info.replaceChildren(); if(!set.rows.length){const specs=node('details','','size-disclosure');specs.append(node('summary','View design sizes / specifications'),node('p',galleryNote(set)));info.append(specs)}else{const notes=info.querySelector('.size-disclosure');if(notes)notes.append(node('p',galleryNote(set)))} info.append(node('p','CAD before tax. Availability and orders require separate confirmation.'))});
  caption.addEventListener('click',()=>link.click());
 });
 document.getElementById('products').addEventListener('click',e=>{
  const card=e.target.closest('.product');if(!card||e.target.closest('button,a,input,select,details,summary'))return;
- const ids=(card.dataset.productIds||'').split(',');const items=products.filter(p=>ids.includes(p.id));if(items.length){const isRoyal=items.some(p=>p.id==='BP04');const imageURL=isRoyal?'/royal-wave-triple-arch.webp':'';showDetails(card.querySelector('h3').textContent,imageURL,imageURL,items,false);if(isRoyal){picture.alt='Royal Wave Triple Arch styled with balloons and gold drapery';info.prepend(node('p','Styled design reference. Balloons, drapery, florals and decorative lighting are not included unless separately quoted.'));}}
+ const ids=(card.dataset.productIds||'').split(',');const items=products.filter(p=>ids.includes(p.id));if(items.length)showCatalogueDetails(card.querySelector('h3').textContent,items);
 });
 
 /* Package estimates use existing catalogue IDs and the server-authoritative unit prices. */
