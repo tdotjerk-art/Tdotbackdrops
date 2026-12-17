@@ -21,10 +21,16 @@ PRODUCTS=json.loads((BASE/'catalogue.json').read_text())
 BY_ID={p['id']:p for p in PRODUCTS}
 TRIO_IDS=('BP02-S','BP02-M','BP02-L')
 TRIO_SALE=84999
+FLUTED_IDS=('FP-S','FP-M','FP-L')
+PACKAGE_RATES=((TRIO_IDS,TRIO_SALE,None),(FLUTED_IDS,74999,15000))
 def trio_discount(mode, quantities, prices):
-    if mode!='sale': return 0
-    sets=min(quantities.get(pid,0) for pid in TRIO_IDS)
-    return sets*max(0,sum(prices[pid]['sale'] for pid in TRIO_IDS)-TRIO_SALE)
+    savings=0
+    for ids,sale,rental in PACKAGE_RATES:
+        cap=sale if mode=='sale' else rental
+        sets=min(quantities.get(pid,0) for pid in ids)
+        if cap is not None and sets and all(pid in prices for pid in ids):
+            savings+=sets*max(0,sum(prices[pid][mode] for pid in ids)-cap)
+    return savings
 COLOURS=[["001","Pure White","#FFFFFF"],["002","Matte Black","#232323"],["003","Ivory / Cream","#F3E9D8"],["004","Champagne Beige","#CEB69A"],["005","Blush Pink","#E5B8C2"],["006","Sage Green","#A5B398"],["007","Baby Blue","#B7D5EE"],["008","Navy Blue","#233B60"],["009","Royal Blue","#4169E1"],["010","Emerald Green","#176B50"],["011","Forest Green","#244D36"],["012","Olive Green","#80864C"],["013","Lavender","#C4B3DF"],["014","Lilac","#D8B9DF"],["015","Dusty Rose","#C08081"],["016","Burgundy","#782C43"],["017","Terracotta","#BE694F"],["018","Peach","#F5C2A3"],["019","Mustard","#D4A52E"],["020","Chocolate Brown","#684737"],["021","Taupe","#A49383"],["022","Light Grey","#D5D5D5"],["023","Charcoal","#45474B"],["024","Red","#B92D38"]]
 COLOUR_BY_CODE={c[0]:c for c in COLOURS}
 DB_URL=os.environ.get('DATABASE_URL','')
@@ -73,6 +79,10 @@ def init():
         if execute(c,"INSERT INTO catalogue_migrations (id) VALUES ('classic-arch-trio-price-20261216') ON CONFLICT(id) DO NOTHING RETURNING id").fetchone():
             for pid in TRIO_IDS:
                 execute(c,'UPDATE product_prices SET sale=? WHERE product_id=?',(BY_ID[pid]['sale'],pid))
+        # Apply the market-audit prices once; keep future owner edits intact.
+        if execute(c,"INSERT INTO catalogue_migrations (id) VALUES ('market-audit-20261216') ON CONFLICT(id) DO NOTHING RETURNING id").fetchone():
+            for pid in ('BP01-S','BP01-M','BP01-L','CS-S','CS-M','CS-L','PB01','CW01','CC01','WS01'):
+                execute(c,'UPDATE product_prices SET sale=?, rental=? WHERE product_id=?',(BY_ID[pid]['sale'],BY_ID[pid]['rental'],pid))
 def current_products(c):
     prices={pid:(sale,rental) for pid,sale,rental in execute(c,'SELECT product_id,sale,rental FROM product_prices').fetchall()}
     return [{**p,'sale':prices.get(p['id'],(p['sale'],p['rental']))[0],'rental':prices.get(p['id'],(p['sale'],p['rental']))[1]} for p in PRODUCTS]

@@ -13,6 +13,26 @@ class QuoteTests(unittest.TestCase):
         items[0]['colour']='002'
         self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],121996)
         self.assertEqual(quote({'mode':'sale','items':items[:2]})['subtotal'],91995)
+    def test_market_audit_prices(self):
+        for pid,sale,rent in [('BP01-S',22999,4500),('BP01-M',27999,6500),('BP01-L',32999,8500),('CS-S',11999,3000),('CS-M',14999,3500),('CS-L',17999,4000),('PB01',54999,10999),('CW01',54999,14900),('CC01',89999,17500),('WS01',14999,3500),('BP03',74999,19999)]:
+            items=[{'id':pid,'qty':1}]
+            self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],sale)
+            self.assertEqual(quote({'mode':'rental','event_date':'2099-01-01','items':items})['subtotal'],rent)
+    def test_fluted_package(self):
+        items=[{'id':'FP-'+size,'qty':1} for size in ('S','M','L')]
+        self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],74999)
+        self.assertEqual(quote({'mode':'rental','event_date':'2099-01-01','items':items})['subtotal'],15000)
+        items[0]['qty']=2
+        self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],99998)
+        self.assertEqual(quote({'mode':'rental','event_date':'2099-01-01','items':items})['subtotal'],19500)
+        items[0]['colour']='002'
+        self.assertEqual(quote({'mode':'rental','event_date':'2099-01-01','items':items})['subtotal'],23498)
+    def test_event_package_totals(self):
+        arches=['BP02-S','BP02-M','BP02-L']; cakes=['CS-S','CS-M','CS-L']
+        for ids,sale,rent in [(arches+cakes+['CW01','WS01'],199994,48400),(arches+cakes+['CC01'],219995,47500),(arches+cakes+['WS01'],144995,33500),(['BP01-L','PB01','WS01'],102997,22999)]:
+            items=[{'id':pid,'qty':1} for pid in ids]
+            self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],sale)
+            self.assertEqual(quote({'mode':'rental','event_date':'2099-01-01','items':items})['subtotal'],rent)
     def test_rental(self):
         r=quote({'mode':'rental','event_date':'2099-01-01','items':[{'id':'BP02-L','qty':1}]});self.assertEqual(r['subtotal'],8500)
     def test_reject(self):
@@ -141,6 +161,25 @@ class PriceTests(unittest.TestCase):
         for sale,rent in [(0,100),(-1,100),(True,100),(100,0),(100,1.5)]:
             with self.assertRaises(ValueError):update_prices(self.conn,'BP02-L',sale,rent)
         with self.assertRaises(ValueError):update_prices(self.conn,'invalid',100,100)
+class MarketAuditMigrationTests(unittest.TestCase):
+    def test_existing_overrides_updated_once(self):
+        import app,tempfile,os
+        with tempfile.TemporaryDirectory() as folder,patch('app.DB_URL',''),patch('app.SQLITE_PATH',os.path.join(folder,'test.sqlite')):
+            app.init()
+            with app.db() as c:
+                app.execute(c,"DELETE FROM catalogue_migrations WHERE id='market-audit-20261216'")
+                update_prices(c,'PB01',34900,12500)
+                update_prices(c,'TB-S',5555,888)
+            app.init()
+            with app.db() as c:
+                prices={p['id']:p for p in current_products(c)}
+                self.assertEqual((prices['PB01']['sale'],prices['PB01']['rental']),(54999,10999))
+                self.assertEqual((prices['TB-S']['sale'],prices['TB-S']['rental']),(5555,888))
+                update_prices(c,'PB01',55000,11000)
+            app.init()
+            with app.db() as c:
+                prices={p['id']:p for p in current_products(c)}
+                self.assertEqual((prices['PB01']['sale'],prices['PB01']['rental']),(55000,11000))
 class CustomerAccountTests(unittest.TestCase):
     def setUp(self):
         import accounts
