@@ -67,35 +67,62 @@ function productImage(p){if(p.id==='BP04')return '/royal-wave-triple-arch.webp';
 const eventDesigns=new Map();
 const designPalette=()=>[...colours,['gold','Metallic Gold','#CE9D28'],['silver','Metallic Silver','#B9BDC4'],['rosegold','Rose Gold','#C58E80']];
 const designLayouts=[['none','No balloons'],['left','Left-side garland'],['right','Right-side garland'],['both','Two side garlands'],['arch','Top and side garland']];
-const emptyDesign=()=>({fabric:'none',balloon_layout:'none',balloon_colours:[]});
+const drapeStyles=[['pleated','Pleated satin'],['velvet','Velvet'],['sheer','Sheer voile'],['swag','Swag drapery'],['side','Side curtains']];
+const flowerStyles=[['none','No flowers'],['rose','Roses'],['hydrangea','Hydrangeas'],['peony','Peonies'],['orchid','Orchids'],['daisy','Daisies'],['greenery','Greenery'],['pampas','Pampas grass'],['tulip','Tulips'],['sunflower','Sunflowers']];
+const ornamentStyles=[['none','No ornaments'],['leaves','Tropical leaves'],['butterfly','Butterflies'],['star','Stars'],['bauble','Hanging ornaments'],['bow','Decorative bows'],['lights','Fairy lights'],['feathers','Feathers'],['ribbon','Ribbons'],['lantern','Lanterns']];
+const placements=[['both','Both sides'],['left','Left side'],['right','Right side'],['top','Top corners']];
+const emptyDesign=()=>({fabric:'none',drape_style:'pleated',balloon_layout:'none',balloon_colours:[],flower:'none',flower_colour:'001',flower_place:'both',ornament:'none',ornament_colour:'gold',ornament_place:'top'});
 const designColour=code=>designPalette().find(c=>c[0]===code);
-function hasDesign(d){return d&&(d.fabric!=='none'||d.balloon_layout!=='none')}
-function designSummary(d){if(!hasDesign(d))return '';return ['Fabric: '+(d.fabric==='none'?'None':designColour(d.fabric)?.[1]||d.fabric),'Balloons: '+(d.balloon_layout==='none'?'None':(designLayouts.find(a=>a[0]===d.balloon_layout)?.[1]||'')+' · '+d.balloon_colours.map(c=>designColour(c)?.[1]||c).join(', '))].join(' · ')}
-function designArt(pid){const d=eventDesigns.get(pid);if(!hasDesign(d))return null;return {fabricHex:designColour(d.fabric)?.[2],balloonLayout:d.balloon_layout,balloonHexes:d.balloon_layout==='none'?[]:d.balloon_colours.map(c=>designColour(c)?.[2]).filter(Boolean)}}
+const styleName=(list,id)=>list.find(a=>a[0]===id)?.[1]||'';
+function hasDesign(d){return !!(d&&(d.fabric!=='none'||d.balloon_layout!=='none'||d.flower!=='none'||d.ornament!=='none'))}
+function designSummary(d){if(!hasDesign(d))return '';const name=code=>designColour(code)?.[1]||'';
+ return [d.fabric!=='none'?'Drapery: '+styleName(drapeStyles,d.drape_style)+' · '+name(d.fabric):'',d.balloon_layout!=='none'?'Balloons: '+styleName(designLayouts,d.balloon_layout)+' · '+d.balloon_colours.map(name).join(', '):'',d.flower!=='none'?'Flowers: '+styleName(flowerStyles,d.flower)+' · '+name(d.flower_colour)+' · '+styleName(placements,d.flower_place):'',d.ornament!=='none'?'Ornaments: '+styleName(ornamentStyles,d.ornament)+' · '+name(d.ornament_colour)+' · '+styleName(placements,d.ornament_place):''].filter(Boolean).join(' · ')}
+function designArt(pid){const d=eventDesigns.get(pid);if(!hasDesign(d))return null;return {fabricHex:designColour(d.fabric)?.[2],drapeStyle:d.drape_style,balloonLayout:d.balloon_layout,balloonHexes:d.balloon_layout==='none'?[]:d.balloon_colours.map(c=>designColour(c)?.[2]).filter(Boolean),flowerStyle:d.flower,flowerHex:designColour(d.flower_colour)?.[2],flowerPlace:d.flower_place,ornamentStyle:d.ornament,ornamentHex:designColour(d.ornament_colour)?.[2],ornamentPlace:d.ornament_place}}
 function designControls(items,wrapper){
  const panel=node('details','','event-design-controls');panel.open=true;
- panel.append(node('summary','Design with balloons & fabric'),node('p','Create your own event look. Fabric and balloons are for visual inspiration only. We do not sell or rent decorations.'));
- const fields=node('div','','event-design-fields');
- function select(labelText,choices){const label=node('label',labelText),sel=node('select');sel.setAttribute('aria-label',labelText);for(const [v,t] of choices){const o=node('option',t);o.value=v;sel.append(o)}label.append(sel);fields.append(label);return sel}
- const fabric=select('Fabric draping colour',[['none','No fabric'],...designPalette().map(c=>[c[0],c[1]])]);
- const layout=select('Balloon arrangement',designLayouts);
+ panel.append(node('summary','Customize event design'),node('p','Decorations are for visual inspiration only. We do not sell or rent balloons, fabric, flowers or ornaments.'));
+ const fields=node('div','','event-design-fields'), palette=designPalette(), colourChoices=palette.map(c=>[c[0],c[1]]);
+ const searchBox=node('div','','decoration-search');const searchLabel=node('label','Search decorations'),search=node('input');search.type='search';search.placeholder='Try gold leaves, pink roses, velvet…';search.setAttribute('aria-label','Search decorations');searchLabel.append(search);const results=node('div','','decoration-results');results.setAttribute('aria-live','polite');searchBox.append(searchLabel,results);panel.append(searchBox);
+ const section=(title)=>{const h=node('h4',title,'design-group-title');fields.append(h)};
+ function select(labelText,choices,container=fields){const label=node('label',labelText),sel=node('select');sel.setAttribute('aria-label',labelText);for(const [v,t] of choices){const o=node('option',t);o.value=v;sel.append(o)}label.append(sel);container.append(label);return sel}
+ section('Drapery');const fabric=select('Fabric draping colour',[['none','No fabric'],...colourChoices]),drape=select('Drapery style',drapeStyles);
+ section('Balloons');const layout=select('Balloon arrangement',designLayouts);
  const balloonGroup=node('div','','event-balloon-fields');balloonGroup.append(node('p','Choose up to three balloon colours'));
- const balloons=[];
- for(let i=0;i<3;i++){const label=node('label','Balloon colour '+(i+1)),sel=node('select');sel.setAttribute('aria-label','Balloon colour '+(i+1));for(const [v,t] of [['none','None'],...designPalette().map(c=>[c[0],c[1]])]){const o=node('option',t);o.value=v;sel.append(o)}label.append(sel);balloonGroup.append(label);balloons.push(sel)}
- fields.append(balloonGroup);
+ const balloons=[];for(let i=0;i<3;i++)balloons.push(select('Balloon colour '+(i+1),[['none','None'],...colourChoices],balloonGroup));fields.append(balloonGroup);
+ section('Flowers');const flower=select('Flower type',flowerStyles);const flowerGroup=node('div','','event-accent-fields');const flowerColour=select('Flower colour',colourChoices,flowerGroup),flowerPlace=select('Flower placement',placements,flowerGroup);fields.append(flowerGroup);
+ section('Ornaments');const ornament=select('Ornament type',ornamentStyles);const ornamentGroup=node('div','','event-accent-fields');const ornamentColour=select('Ornament colour',colourChoices,ornamentGroup),ornamentPlace=select('Ornament placement',placements,ornamentGroup);fields.append(ornamentGroup);
  const clear=node('button','Clear decorations','outline-action');clear.type='button';
  const download=node('button','Download design preview','outline-action');download.type='button';
  download.onclick=()=>{const canvas=wrapper.querySelector('canvas');if(!canvas)return;const product=chosenProduct(items),colour=colours.find(c=>c[0]===(chosenColours.get(product.id)||'001'))||colours[0];window.drawProductPreview(canvas,product,colour,designArt(product.id));canvas.toBlob(blob=>{if(!blob)return;const url=URL.createObjectURL(blob),a=node('a');a.href=url;a.download='Tdot-'+product.id+'-design.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)},'image/png')};
- const status=node('p','','event-design-summary');status.setAttribute('role','status');
- panel.append(fields,clear,download,status);wrapper.append(panel);
- function sync(){const d=eventDesigns.get(chosenProduct(items).id)||emptyDesign();fabric.value=d.fabric;layout.value=d.balloon_layout;balloons.forEach((sel,i)=>sel.value=d.balloon_colours[i]||'none');balloonGroup.hidden=d.balloon_layout==='none';status.textContent=hasDesign(d)?designSummary(d)+' — visual inspiration only.':'No decorative styling selected.'}
- function apply(){
-  const p=chosenProduct(items),selected=[...new Set(balloons.map(s=>s.value).filter(c=>c!=='none'))];
-  const d={fabric:fabric.value,balloon_layout:layout.value,balloon_colours:layout.value==='none'?[]:selected.length?selected:['001']};
-  eventDesigns.set(p.id,d);previewActive.add(familyKey(p));renderCart();sync();
+ const status=node('p','','event-design-summary');status.setAttribute('role','status');panel.append(fields,clear,download,status);wrapper.append(panel);
+ function sync(){const d=eventDesigns.get(chosenProduct(items).id)||emptyDesign();fabric.value=d.fabric;drape.value=d.drape_style;layout.value=d.balloon_layout;balloons.forEach((sel,i)=>sel.value=d.balloon_colours[i]||'none');balloonGroup.hidden=d.balloon_layout==='none';flower.value=d.flower;flowerColour.value=d.flower_colour;flowerPlace.value=d.flower_place;flowerGroup.hidden=d.flower==='none';ornament.value=d.ornament;ornamentColour.value=d.ornament_colour;ornamentPlace.value=d.ornament_place;ornamentGroup.hidden=d.ornament==='none';status.textContent=hasDesign(d)?designSummary(d)+' — visual inspiration only.':'No decorative styling selected.'}
+ function save(d){const p=chosenProduct(items);eventDesigns.set(p.id,d);previewActive.add(familyKey(p));renderCart();sync()}
+ function apply(){const selected=[...new Set(balloons.map(s=>s.value).filter(c=>c!=='none'))];save({fabric:fabric.value,drape_style:drape.value,balloon_layout:layout.value,balloon_colours:layout.value==='none'?[]:selected.length?selected:['001'],flower:flower.value,flower_colour:flowerColour.value,flower_place:flowerPlace.value,ornament:ornament.value,ornament_colour:ornamentColour.value,ornament_place:ornamentPlace.value})}
+ for(const sel of [fabric,drape,layout,...balloons,flower,flowerColour,flowerPlace,ornament,ornamentColour,ornamentPlace])sel.onchange=apply;
+ clear.onclick=()=>{eventDesigns.delete(chosenProduct(items).id);search.value='';results.replaceChildren();renderCart();sync()};
+ // Search locally across a curated, combinable library of decoration types and colours.
+ const library=[];
+ const aliases={pleated:'curtain fabric silky silk satin drape drapery',velvet:'curtain fabric drape drapery heavy',sheer:'curtain fabric transparent chiffon voile organza drape drapery',swag:'curtain fabric valance drape drapery',side:'curtain fabric drape drapery',rose:'flower floral roses bouquet',hydrangea:'flower floral hydrangea bouquet',peony:'flower floral peony bouquet',orchid:'flower floral orchid bouquet',daisy:'flower floral daisy daisies bouquet',greenery:'foliage ferns eucalyptus greenery flower',pampas:'grass foliage pampas dried floral',tulip:'flower floral tulip bouquet',sunflower:'flower floral sunflower bouquet',leaves:'ornament foliage monstera palm tropical leaf leaves',butterfly:'ornament butterfly butterflies',star:'ornament stars star',bauble:'ornament hanging baubles spheres',bow:'ornament ribbon bows bow',lights:'fairy light lights led string twinkle',feathers:'feather feathers plume',ribbon:'ribbon streamers ribbon',lantern:'lantern lanterns lighting'};
+ const add=(label,colour,words,change)=>library.push({label,colour,words:(label+' '+colour[1]+' '+words).toLowerCase(),change});
+ for(const colour of palette){
+  add(colour[1]+' balloons',colour,'balloon balloon garland',d=>{if(d.balloon_layout==='none')d.balloon_layout='arch';d.balloon_colours=[...new Set([...d.balloon_colours,colour[0]])].slice(-3)});
+  for(const [id,label] of drapeStyles)add(colour[1]+' '+label,colour,aliases[id],d=>{d.fabric=colour[0];d.drape_style=id});
+  for(const [id,label] of flowerStyles.slice(1))add(colour[1]+' '+label,colour,aliases[id],d=>{d.flower=id;d.flower_colour=colour[0]});
+  for(const [id,label] of ornamentStyles.slice(1))add(colour[1]+' '+label,colour,aliases[id],d=>{d.ornament=id;d.ornament_colour=colour[0]});
  }
- for(const sel of [fabric,layout,...balloons])sel.onchange=apply;
- clear.onclick=()=>{const p=chosenProduct(items);eventDesigns.delete(p.id);renderCart();sync()};
+ const localized=word=>window.TDotLang?.translate(word)||word;
+ let matches=[];
+ function findMatches(query){const words=query.split(/\s+/);return library.filter(v=>{const hay=v.words+' '+localized(v.label).toLowerCase();return words.every(w=>hay.includes(w)||w.length>3&&w.endsWith('s')&&hay.includes(w.slice(0,-1)))}).sort((a,b)=>Number(b.label.toLowerCase().includes(query))-Number(a.label.toLowerCase().includes(query)))}
+ function applyMatches(itemsToApply){const d={...(eventDesigns.get(chosenProduct(items).id)||emptyDesign())};for(const m of itemsToApply)m.change(d);save(d);search.value='';results.replaceChildren()}
+ function showSearch(){const query=search.value.trim().toLowerCase();results.replaceChildren();matches=[];if(!query)return;
+  const phrases=query.split(/\s+and\s+|[,;]+/).map(x=>x.trim()).filter(Boolean),groups=phrases.map(findMatches);
+  matches=[...new Set(groups.flatMap(g=>g.slice(0,phrases.length>1?3:8)))].slice(0,12);
+  if(phrases.length>1&&groups.every(g=>g.length)){const all=node('button','Preview all matches','decoration-result decoration-all');all.type='button';all.onclick=()=>applyMatches(groups.map(g=>g[0]));results.append(all)}
+  if(!matches.length){results.append(node('p','No matching decoration in the library. Try balloons, roses, leaves, butterflies, lights or drapery.'));return}
+  if(groups.some(g=>!g.length))results.append(node('p','Some decoration words were not found. Choose from the matching results.'));
+  for(const m of matches){const b=node('button','','decoration-result');b.type='button';const sw=node('span','','decoration-swatch');sw.style.backgroundColor=m.colour[2];b.append(sw,node('span',m.label));b.onclick=()=>applyMatches([m]);results.append(b)}
+ }
+ search.addEventListener('input',showSearch);search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();const all=results.querySelector('.decoration-all');if(all)all.click();else if(matches.length===1)results.querySelector('button')?.click();else showSearch()}});
  return {sync,panel};
 }
 const selectedSizes=new Map();
@@ -133,9 +160,9 @@ function buildConfigurator(name,items,modal=false){
  colorPick.onchange=()=>{const p=chosenProduct(items);chosenColours.set(p.id,colorPick.value);previewActive.add(key);renderCart()};
  root.append(media,note,controls,details,price,quote);
  let designUi=null;
- if(['BP01','BP02','BP03','BP04'].includes(key)){
+ if(key!=='TB'){
   if(modal)designUi=designControls(items,root);
-  else{const customize=node('button','Design with balloons & fabric','event-design-open outline-action');customize.type='button';customize.onclick=()=>showCatalogueDetails(name,items,true);root.append(customize);}
+  else{const customize=node('button','Customize event design','event-design-open outline-action');customize.type='button';customize.onclick=()=>showCatalogueDetails(name,items,true);root.append(customize);}
  }
  const pair=key==='FP'?flutedIds:key==='BP02'?trioIds:null;
  if(pair){const box=node('div','','config-trio'),pairText=node('p','Complete set of three','config-trio-title'),rate=node('p',money(packagePrice(pair,'sale'))+' purchase · '+money(packagePrice(pair,'rental'))+'/day','config-trio-rate');box.append(pairText,rate,quoteButton(pair,'Add complete trio to quote'));root.append(box)}
@@ -372,7 +399,7 @@ function updateCheckoutReview(){
  if(!cart.size){root.append(node('p','Choose equipment above to begin your order.'));return}
  const mode=el('mode').value;root.append(node('p',mode==='rental'?'One-day rental · '+(el('date').value||'Choose event date'):'Purchase'));
  for(const [id,qty] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const colour=colours.find(c=>c[0]===(chosenColours.get(id)||'001'));root.append(node('p',p.name+' × '+qty+' · '+(colour?colour[1]:'White')))}
- root.append(node('p','Final total including applicable tax and delivery will be confirmed before payment.'));if([...cart.keys()].some(id=>hasDesign(eventDesigns.get(id))))root.append(node('p','Fabric and balloons are visual inspiration only and are not included in your order.'));
+ root.append(node('p','Final total including applicable tax and delivery will be confirmed before payment.'));if([...cart.keys()].some(id=>hasDesign(eventDesigns.get(id))))root.append(node('p','All decorations are visual inspiration only and are not included in your order.'));
 }
 new MutationObserver(updateCheckoutReview).observe(el('items'),{childList:true,subtree:true});
 for(const id of ['mode','date','fulfilment'])el(id).addEventListener('change',updateCheckoutReview);

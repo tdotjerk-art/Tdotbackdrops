@@ -183,6 +183,48 @@ Metallic Silver|Argent métallisé|Plateado metálico|Prata metálica|金属银|
 Rose Gold|Or rose|Oro rosa|Ouro rosé|玫瑰金|रोज़ गोल्ड|ਰੋਜ਼ ਗੋਲਡ|ذهبي وردي|روز گولڈ|রোজ গোল্ড|Rose gold|Roségold|Oro rosa
 None|Aucun|Ninguno|Nenhum|无|कोई नहीं|ਕੋਈ ਨਹੀਂ|لا شيء|کوئی نہیں|কিছুই নয়|Wala|Keine|Nessuno
 Visual inspiration only|Inspiration visuelle uniquement|Solo inspiración visual|Apenas inspiração visual|仅供视觉参考|केवल दृश्य प्रेरणा|ਸਿਰਫ਼ ਦਿੱਖ ਦੀ ਪ੍ਰੇਰਣਾ|للإلهام البصري فقط|صرف بصری مثال|কেবল দৃশ্যগত অনুপ্রেরণা|Inspirasyon lamang|Nur visuelle Inspiration|Solo ispirazione visiva
+Customize event design|Personnaliser le décor|Personalizar el diseño|Personalizar decoração|自定义活动设计|आयोजन डिज़ाइन करें|ਸਮਾਗਮ ਡਿਜ਼ਾਈਨ ਬਣਾਓ|خصص تصميم المناسبة|تقریب کا ڈیزائن بنائیں|অনুষ্ঠানের ডিজাইন করুন|I-customize ang disenyo|Eventdesign gestalten|Personalizza l'allestimento
+Search decorations|Rechercher des décorations|Buscar decoraciones|Pesquisar decorações|搜索装饰|सजावट खोजें|ਸਜਾਵਟ ਖੋਜੋ|ابحث عن الزينة|سجاوٹ تلاش کریں|সাজসজ্জা খুঁজুন|Maghanap ng dekorasyon|Dekoration suchen|Cerca decorazioni
+Drapery|Drapé|Cortinaje|Cortinas|布幔|पर्दे|ਪਰਦੇ|الستائر|پردے|পর্দা|Drapery|Vorhänge|Tendaggi
+Drapery style|Style de drapé|Estilo de cortinaje|Estilo de cortina|布幔款式|पर्दे का प्रकार|ਪਰਦੇ ਦੀ ਸ਼ੈਲੀ|نمط الستائر|پردے کا انداز|পর্দার ধরন|Uri ng drapery|Vorhangstil|Stile dei tendaggi
+Pleated satin|Satin plissé|Satén plisado|Cetim plissado|褶皱缎面|प्लीटेड साटन|ਪਲੀਟਿਡ ਸਾਟਿਨ|ساتان مطوي|پلیٹڈ ساٹن|ভাঁজ করা সাটিন|Pleated satin|Plissierter Satin|Raso plissettato
+Velvet|Velours|Terciopelo|Veludo|天鹅绒|मखमल|ਮਖਮਲ|مخمل|مخمل|মখমল|Velvet|Samt|Velluto
+Sheer voile|Voilage transparent|Velo transparente|Voil transparente|透明薄纱|पारदर्शी वॉयल|ਪਾਰਦਰਸ਼ੀ ਵੌਇਲ|فوال شفاف|شفاف وائل|স্বচ্ছ ভয়েল|Sheer voile|Transparenter Voile|Voile trasparente
+Swag drapery|Drapé festonné|Cortinaje festoneado|Drapeado festonado|垂幔|झूलता पर्दा|ਲਟਕਦਾ ਪਰਦਾ|ستائر متدلية|جھولتا پردہ|ঝুলন্ত পর্দা|Swag drapery|Schaldrappierung|Tendaggio a festone
+Side curtains|Rideaux latéraux|Cortinas laterales|Cortinas laterais|侧帘|किनारे के पर्दे|ਪਾਸੇ ਦੇ ਪਰਦੇ|ستائر جانبية|سائیڈ کے پردے|পাশের পর্দা|Mga kurtina sa gilid|Seitenvorhänge|Tende laterali
+Balloons|Ballons|Globos|Balões|气球|गुब्बारे|ਗੁਬਾਰੇ|بالونات|غبارے|বেলুন|Mga lobo|Ballons|Palloncini
+Flowers|Fleurs|Flores|Flores|鲜花|फूल|ਫੁੱਲ|زهور|پھول|ফুল|Mga bulaklak|Blumen|Fiori
+Flower type|Type de fleur|Tipo de flor|Tipo de flor|花卉种类|फूल का प्रकार|ਫੁੱਲ ਦੀ ਕਿਸਮ|نوع الزهور|پھول کی قسم|ফুলের ধরন|Uri ng bulaklak|Blumenart|Tipo di fiore
+Flower colour|Couleur des fleurs|Color de las flores|Cor das flores|花卉颜色|फूल का रंग|ਫੁੱਲ ਦਾ ਰੰਗ|لون الزهور|پھول کا رنگ|ফুলের রং|Kulay ng bulaklak|Blumenfarbe|Colore dei fiori
+Flower placement|Emplacement des fleurs|Ubicación de flores|Posição das flores|花卉位置|फूलों का स्थान|ਫੁੱਲਾਂ ਦੀ ਥਾਂ|موضع الزهور|پھولوں کی جگہ|ফুলের অবস্থান|Posisyon ng bulaklak|Blumenposition|Posizione dei fiori
+No flowers|Sans fleurs|Sin flores|Sem flores|无花卉|बिना फूल|ਫੁੱਲ ਨਹੀਂ|بدون زهور|بغیر پھول|ফুল নেই|Walang bulaklak|Keine Blumen|Senza fiori
+Roses|Roses|Rosas|Rosas|玫瑰|गुलाब|ਗੁਲਾਬ|ورود|گلاب|গোলাপ|Mga rosas|Rosen|Rose
+Hydrangeas|Hortensias|Hortensias|Hortênsias|绣球花|हाइड्रेंजिया|ਹਾਈਡ੍ਰੇਂਜੀਆ|كوبية|ہائیڈرینجیا|হাইড্রেঞ্জা|Hydrangeas|Hortensien|Ortensie
+Peonies|Pivoines|Peonías|Peônias|牡丹|पियोनी|ਪੀਓਨੀ|فاوانيا|پیونی|পিওনি|Peonies|Pfingstrosen|Peonie
+Orchids|Orchidées|Orquídeas|Orquídeas|兰花|ऑर्किड|ਆਰਕਿਡ|أوركيد|آرکڈ|অর্কিড|Mga orchid|Orchideen|Orchidee
+Daisies|Marguerites|Margaritas|Margaridas|雏菊|डेज़ी|ਡੇਜ਼ੀ|أقحوان|ڈیزی|ডেইজি|Daisies|Gänseblümchen|Margherite
+Greenery|Feuillage|Follaje|Folhagem|绿叶|हरियाली|ਹਰਿਆਲੀ|خضرة|سبزہ|সবুজ পাতা|Mga dahon|Grünpflanzen|Fogliame
+Pampas grass|Herbe de la pampa|Hierba de la pampa|Capim dos pampas|蒲苇|पम्पास घास|ਪੰਪਾਸ ਘਾਹ|عشب البامباس|پامپاس گھاس|পাম্পাস ঘাস|Pampas grass|Pampasgras|Erba della pampa
+Tulips|Tulipes|Tulipanes|Tulipas|郁金香|ट्यूलिप|ਟਿਊਲਿਪ|توليب|ٹیولپ|টিউলিপ|Mga tulip|Tulpen|Tulipani
+Sunflowers|Tournesols|Girasoles|Girassóis|向日葵|सूरजमुखी|ਸੂਰਜਮੁਖੀ|عباد الشمس|سورج مکھی|সূর্যমুখী|Sunflowers|Sonnenblumen|Girasoli
+Ornaments|Ornements|Adornos|Enfeites|装饰品|सजावटी वस्तुएँ|ਸਜਾਵਟਾਂ|زينة|آرائش|অলংকার|Mga palamuti|Ornamente|Ornamenti
+Ornament type|Type d'ornement|Tipo de adorno|Tipo de enfeite|装饰品种类|सजावट का प्रकार|ਸਜਾਵਟ ਦੀ ਕਿਸਮ|نوع الزينة|آرائش کی قسم|অলংকারের ধরন|Uri ng palamuti|Ornamentart|Tipo di ornamento
+Ornament colour|Couleur de l'ornement|Color del adorno|Cor do enfeite|装饰品颜色|सजावट का रंग|ਸਜਾਵਟ ਦਾ ਰੰਗ|لون الزينة|آرائش کا رنگ|অলংকারের রং|Kulay ng palamuti|Ornamentfarbe|Colore dell'ornamento
+Ornament placement|Emplacement des ornements|Ubicación de adornos|Posição dos enfeites|装饰品位置|सजावट का स्थान|ਸਜਾਵਟ ਦੀ ਥਾਂ|موضع الزينة|آرائش کی جگہ|অলংকারের অবস্থান|Posisyon ng palamuti|Ornamentposition|Posizione ornamentale
+No ornaments|Sans ornements|Sin adornos|Sem enfeites|无装饰品|बिना सजावट|ਸਜਾਵਟ ਨਹੀਂ|بدون زينة|بغیر آرائش|অলংকার নেই|Walang palamuti|Keine Ornamente|Senza ornamenti
+Tropical leaves|Feuilles tropicales|Hojas tropicales|Folhas tropicais|热带叶片|उष्णकटिबंधीय पत्ते|ਗਰਮ ਖੇਤਰ ਦੇ ਪੱਤੇ|أوراق استوائية|استوائی پتے|গ্রীষ্মমণ্ডলীয় পাতা|Mga tropikal na dahon|Tropische Blätter|Foglie tropicali
+Butterflies|Papillons|Mariposas|Borboletas|蝴蝶|तितलियाँ|ਤਿਤਲੀਆਂ|فراشات|تتلیاں|প্রজাপতি|Paru-paro|Schmetterlinge|Farfalle
+Stars|Étoiles|Estrellas|Estrelas|星星|सितारे|ਤਾਰੇ|نجوم|ستارے|তারা|Mga bituin|Sterne|Stelle
+Hanging ornaments|Ornements suspendus|Adornos colgantes|Enfeites suspensos|悬挂装饰|लटकती सजावट|ਲਟਕਦੀ ਸਜਾਵਟ|زينة معلقة|لٹکتی آرائش|ঝুলন্ত অলংকার|Nakasabit na palamuti|Hängende Ornamente|Ornamenti sospesi
+Decorative bows|Nœuds décoratifs|Lazos decorativos|Laços decorativos|装饰蝴蝶结|सजावटी बो|ਸਜਾਵਟੀ ਬੋ|فيونكات|آرائشی ربن|সাজানো বো|Mga pandekorasyong bow|Dekoschleifen|Fiocchi decorativi
+Fairy lights|Guirlandes lumineuses|Luces de hadas|Luzes decorativas|彩灯串|झिलमिल लाइट|ਝਿਲਮਿਲ ਲਾਈਟਾਂ|أضواء زينة|جھلمل روشنیاں|ফেয়ারি লাইট|Fairy lights|Lichterketten|Luci decorative
+Feathers|Plumes|Plumas|Penas|羽毛|पंख|ਖੰਭ|ريش|پر|পালক|Mga balahibo|Federn|Piume
+Ribbons|Rubans|Cintas|Fitas|丝带|रिबन|ਰਿਬਨ|شرائط|ربن|ফিতা|Mga laso|Bänder|Nastri
+Lanterns|Lanternes|Faroles|Lanternas|灯笼|लालटेन|ਲਾਲਟੈਨ|فوانيس|لالٹین|লণ্ঠন|Mga parol|Laternen|Lanterne
+Both sides|Deux côtés|Ambos lados|Ambos os lados|两侧|दोनों ओर|ਦੋਵੇਂ ਪਾਸੇ|الجانبان|دونوں طرف|দুই পাশে|Magkabilang gilid|Beide Seiten|Entrambi i lati
+Left side|Côté gauche|Lado izquierdo|Lado esquerdo|左侧|बाईं ओर|ਖੱਬੇ ਪਾਸੇ|الجانب الأيسر|بائیں طرف|বাম পাশে|Kaliwang gilid|Linke Seite|Lato sinistro
+Right side|Côté droit|Lado derecho|Lado direito|右侧|दाईं ओर|ਸੱਜੇ ਪਾਸੇ|الجانب الأيمن|دائیں طرف|ডান পাশে|Kanang gilid|Rechte Seite|Lato destro
+Top corners|Coins supérieurs|Esquinas superiores|Cantos superiores|顶部两角|ऊपरी कोने|ਉੱਪਰਲੇ ਕੋਨੇ|الزوايا العلوية|اوپری کونے|উপরের কোণ|Mga sulok sa itaas|Obere Ecken|Angoli superiori
 `;
 const dictionaries = Object.fromEntries(codes.map(c=>[c,new Map()]));
 for(const row of rows.trim().split('\n')){
