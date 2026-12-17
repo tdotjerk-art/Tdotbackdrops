@@ -19,6 +19,12 @@ from threading import Lock
 BASE=Path(__file__).resolve().parent
 PRODUCTS=json.loads((BASE/'catalogue.json').read_text())
 BY_ID={p['id']:p for p in PRODUCTS}
+TRIO_IDS=('BP02-S','BP02-M','BP02-L')
+TRIO_SALE=84999
+def trio_discount(mode, quantities, prices):
+    if mode!='sale': return 0
+    sets=min(quantities.get(pid,0) for pid in TRIO_IDS)
+    return sets*max(0,sum(prices[pid]['sale'] for pid in TRIO_IDS)-TRIO_SALE)
 COLOURS=[["001","Pure White","#FFFFFF"],["002","Matte Black","#232323"],["003","Ivory / Cream","#F3E9D8"],["004","Champagne Beige","#CEB69A"],["005","Blush Pink","#E5B8C2"],["006","Sage Green","#A5B398"],["007","Baby Blue","#B7D5EE"],["008","Navy Blue","#233B60"],["009","Royal Blue","#4169E1"],["010","Emerald Green","#176B50"],["011","Forest Green","#244D36"],["012","Olive Green","#80864C"],["013","Lavender","#C4B3DF"],["014","Lilac","#D8B9DF"],["015","Dusty Rose","#C08081"],["016","Burgundy","#782C43"],["017","Terracotta","#BE694F"],["018","Peach","#F5C2A3"],["019","Mustard","#D4A52E"],["020","Chocolate Brown","#684737"],["021","Taupe","#A49383"],["022","Light Grey","#D5D5D5"],["023","Charcoal","#45474B"],["024","Red","#B92D38"]]
 COLOUR_BY_CODE={c[0]:c for c in COLOURS}
 DB_URL=os.environ.get('DATABASE_URL','')
@@ -62,6 +68,11 @@ def init():
         execute(c,'CREATE TABLE IF NOT EXISTS customer_pilot_links (reference TEXT PRIMARY KEY REFERENCES rental_pilot(reference), customer_id TEXT NOT NULL REFERENCES customers(id))')
         execute(c,'CREATE TABLE IF NOT EXISTS pilot_cancel_requests (reference TEXT PRIMARY KEY REFERENCES rental_pilot(reference), created_at BIGINT NOT NULL)')
         execute(c,'CREATE TABLE IF NOT EXISTS product_prices (product_id TEXT PRIMARY KEY, sale INTEGER NOT NULL CHECK(sale > 0), rental INTEGER NOT NULL CHECK(rental > 0))')
+        # Apply the approved sale-price update once, preserving existing rental overrides.
+        execute(c,'CREATE TABLE IF NOT EXISTS catalogue_migrations (id TEXT PRIMARY KEY)')
+        if execute(c,"INSERT INTO catalogue_migrations (id) VALUES ('classic-arch-trio-price-20261216') ON CONFLICT(id) DO NOTHING RETURNING id").fetchone():
+            for pid in TRIO_IDS:
+                execute(c,'UPDATE product_prices SET sale=? WHERE product_id=?',(BY_ID[pid]['sale'],pid))
 def current_products(c):
     prices={pid:(sale,rental) for pid,sale,rental in execute(c,'SELECT product_id,sale,rental FROM product_prices').fetchall()}
     return [{**p,'sale':prices.get(p['id'],(p['sale'],p['rental']))[0],'rental':prices.get(p['id'],(p['sale'],p['rental']))[1]} for p in PRODUCTS]
@@ -103,6 +114,7 @@ def quote(data,price_products=None):
         if not isinstance(code,str) or code not in COLOUR_BY_CODE or (mode=='rental' and code not in ('001','002','003','004','005','006')): raise ValueError('Invalid colour')
         unit=p[mode]+((1999 if mode=='rental' else 5999) if code != '001' else 0); total+=unit*q
         clean.append({'id':pid,'qty':q,'unit':unit,'name':p['name'],'colour':code,'colour_name':COLOUR_BY_CODE[code][1],'colour_hex':COLOUR_BY_CODE[code][2]})
+    total-=trio_discount(mode,{i['id']:i['qty'] for i in clean},price_map)
     return {'mode':mode,'items':clean,'subtotal':total,'event_date':day,'currency':'CAD','test_only':True,'payments_enabled':False,'fulfilment':fulfilment(data),'rental_deposits':rental_deposit_estimate(total) if mode=='rental' else None}
 
 def init_inventory(c):

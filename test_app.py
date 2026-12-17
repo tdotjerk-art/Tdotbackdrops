@@ -3,7 +3,16 @@ from unittest.mock import patch
 from app import pilot_reserve, pilot_cancel, pilot_list, quote, init_inventory, available_inventory, allocate_rental, owner_authorized, update_inventory, current_products, update_prices
 class QuoteTests(unittest.TestCase):
     def test_server_price(self):
-        r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':2}]});self.assertEqual(r['subtotal'],49800);self.assertFalse(r['payments_enabled'])
+        r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':2}]});self.assertEqual(r['subtotal'],71998);self.assertFalse(r['payments_enabled'])
+    def test_classic_arch_trio(self):
+        items=[{'id':'BP02-'+size,'qty':1} for size in ('S','M','L')]
+        self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],84999)
+        self.assertEqual(quote({'mode':'rental','event_date':'2099-01-01','items':items})['subtotal'],19500)
+        items[0]['qty']=2
+        self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],109998)
+        items[0]['colour']='002'
+        self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],121996)
+        self.assertEqual(quote({'mode':'sale','items':items[:2]})['subtotal'],91995)
     def test_rental(self):
         r=quote({'mode':'rental','event_date':'2099-01-01','items':[{'id':'BP02-L','qty':1}]});self.assertEqual(r['subtotal'],8500)
     def test_reject(self):
@@ -21,16 +30,16 @@ class QuoteTests(unittest.TestCase):
         self.assertEqual(r['subtotal'],8500)
     def test_black_purchase_surcharge(self):
         r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':1,'colour':'002'}]})
-        self.assertEqual(r['subtotal'],30899)
+        self.assertEqual(r['subtotal'],41998)
     def test_white_purchase(self):
         r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':1,'colour':'001'}]})
-        self.assertEqual(r['subtotal'],24900)
+        self.assertEqual(r['subtotal'],35999)
     def test_purchase_colour_quantity(self):
         r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':2,'colour':'002'}]})
-        self.assertEqual(r['subtotal'],61798)
+        self.assertEqual(r['subtotal'],83996)
     def test_purchase_colour(self):
         r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':1,'colour':'024'}]})
-        self.assertEqual(r['subtotal'],30899)
+        self.assertEqual(r['subtotal'],41998)
         self.assertEqual(r['items'][0]['colour'],'024')
     def test_invalid_colour(self):
         for mode,code in [('rental','024'),('sale','999')]:
@@ -120,7 +129,7 @@ class PriceTests(unittest.TestCase):
         self.conn.execute('CREATE TABLE product_prices (product_id TEXT PRIMARY KEY, sale INTEGER NOT NULL, rental INTEGER NOT NULL)')
     def test_default_prices_preserved(self):
         p=next(p for p in current_products(self.conn) if p['id']=='BP02-L')
-        self.assertEqual((p['sale'],p['rental']),(24900,8500))
+        self.assertEqual((p['sale'],p['rental']),(35999,8500))
     def test_price_override(self):
         update_prices(self.conn,'BP02-L',27500,9500)
         products=current_products(self.conn)
@@ -304,7 +313,7 @@ class CommercialRequestTests(unittest.TestCase):
             app.init()
             data={'name':'Test Customer','email':'test@example.com','consent':True,'request_key':'test-request-key-123456789','quotation':{'mode':'sale','items':[{'id':'BP02-L','qty':1,'colour':'002'}]}}
             with app.db() as c:r=app.commercial_request(c,data)
-            self.assertEqual(r['quotation']['subtotal'],30899)
+            self.assertEqual(r['quotation']['subtotal'],41998)
             with app.db() as c:
                 self.assertTrue(app.commercial_request(c,data)['duplicate'])
                 self.assertEqual(len(app.commercial_list(c)),1)
