@@ -225,6 +225,30 @@ Both sides|Deux côtés|Ambos lados|Ambos os lados|两侧|दोनों ओर
 Left side|Côté gauche|Lado izquierdo|Lado esquerdo|左侧|बाईं ओर|ਖੱਬੇ ਪਾਸੇ|الجانب الأيسر|بائیں طرف|বাম পাশে|Kaliwang gilid|Linke Seite|Lato sinistro
 Right side|Côté droit|Lado derecho|Lado direito|右侧|दाईं ओर|ਸੱਜੇ ਪਾਸੇ|الجانب الأيمن|دائیں طرف|ডান পাশে|Kanang gilid|Rechte Seite|Lato destro
 Top corners|Coins supérieurs|Esquinas superiores|Cantos superiores|顶部两角|ऊपरी कोने|ਉੱਪਰਲੇ ਕੋਨੇ|الزوايا العلوية|اوپری کونے|উপরের কোণ|Mga sulok sa itaas|Obere Ecken|Angoli superiori
+Automatic design|Design automatique|Diseño automático|Design automático|自动设计|स्वचालित डिज़ाइन|ਆਟੋਮੈਟਿਕ ਡਿਜ਼ਾਈਨ|تصميم تلقائي|خودکار ڈیزائن|স্বয়ংক্রিয় ডিজাইন|Awtomatikong disenyo|Automatisches Design|Design automatico
+Style it for me|Créer mon décor|Diseña por mí|Crie meu estilo|为我设计|मेरे लिए डिज़ाइन करें|ਮੇਰੇ ਲਈ ਡਿਜ਼ਾਈਨ ਕਰੋ|صمم لي|میرے لیے ڈیزائن کریں|আমার জন্য ডিজাইন করুন|Idisenyo para sa akin|Für mich gestalten|Crea il mio stile
+Try another design|Essayer un autre décor|Probar otro diseño|Experimentar outro design|尝试另一种设计|दूसरा डिज़ाइन आज़माएं|ਹੋਰ ਡਿਜ਼ਾਈਨ ਅਜ਼ਮਾਓ|جرّب تصميماً آخر|دوسرا ڈیزائن آزمائیں|অন্য ডিজাইন চেষ্টা করুন|Subukan ang ibang disenyo|Anderes Design ausprobieren|Prova un altro design
+Not sure what to choose? Get a coordinated look for your selected equipment.|Vous hésitez ? Obtenez un décor assorti au matériel choisi.|¿No sabes qué elegir? Obtén un diseño coordinado para el equipo seleccionado.|Não sabe o que escolher? Crie uma decoração harmoniosa para o equipamento escolhido.|不确定如何选择？为所选设备生成协调搭配。|क्या चुनें समझ नहीं आ रहा? अपने चुने उपकरण के लिए मेल खाता डिज़ाइन पाएं।|ਕੀ ਚੁਣਨਾ ਹੈ ਪਤਾ ਨਹੀਂ? ਚੁਣੇ ਸਾਮਾਨ ਲਈ ਮੇਲ ਖਾਂਦਾ ਡਿਜ਼ਾਈਨ ਲਓ।|لا تعرف ماذا تختار؟ احصل على تصميم متناسق للمعدات المختارة.|انتخاب میں الجھن ہے؟ منتخب سامان کے لیے ہم آہنگ ڈیزائن حاصل کریں۔|কী বাছবেন বুঝতে পারছেন না? নির্বাচিত সরঞ্জামের জন্য মানানসই ডিজাইন পান।|Hindi sigurado sa pipiliin? Kumuha ng tugmang disenyo para sa kagamitan.|Unsicher bei der Auswahl? Erhalten Sie ein abgestimmtes Design für Ihre Ausstattung.|Non sai cosa scegliere? Ottieni un design coordinato per l'attrezzatura scelta.
+Event occasion|Type d'événement|Tipo de evento|Tipo de evento|活动类型|आयोजन का प्रकार|ਸਮਾਗਮ ਦੀ ਕਿਸਮ|نوع المناسبة|تقریب کی قسم|অনুষ্ঠানের ধরন|Uri ng okasyon|Veranstaltungsanlass|Tipo di evento
+Any occasion|Toute occasion|Cualquier ocasión|Qualquer ocasião|任何场合|कोई भी अवसर|ਕੋਈ ਵੀ ਸਮਾਗਮ|أي مناسبة|کوئی بھی تقریب|যেকোনো অনুষ্ঠান|Anumang okasyon|Jeder Anlass|Ogni occasione
+Wedding|Mariage|Boda|Casamento|婚礼|शादी|ਵਿਆਹ|زفاف|شادی|বিয়ে|Kasal|Hochzeit|Matrimonio
+Birthday|Anniversaire|Cumpleaños|Aniversário|生日|जन्मदिन|ਜਨਮਦਿਨ|عيد ميلاد|سالگرہ|জন্মদিন|Kaarawan|Geburtstag|Compleanno
+Baby shower|Fête prénatale|Baby shower|Chá de bebê|迎婴派对|बेबी शावर|ਬੇਬੀ ਸ਼ਾਵਰ|استقبال مولود|بیبی شاور|বেবি শাওয়ার|Baby shower|Babyparty|Baby shower
+Corporate event|Événement d'entreprise|Evento corporativo|Evento corporativo|企业活动|कॉर्पोरेट आयोजन|ਕਾਰਪੋਰੇਟ ਸਮਾਗਮ|مناسبة شركات|کارپوریٹ تقریب|কর্পোরেট অনুষ্ঠান|Corporate event|Firmenveranstaltung|Evento aziendale
+Graduation|Remise des diplômes|Graduación|Formatura|毕业典礼|स्नातक समारोह|ਗ੍ਰੈਜੂਏਸ਼ਨ|تخرج|گریجویشن|স্নাতক অনুষ্ঠান|Graduation|Abschlussfeier|Laurea
+Holiday celebration|Fête de fin d'année|Celebración festiva|Celebração festiva|节日庆典|त्योहार का उत्सव|ਤਿਉਹਾਰ ਦਾ ਸਮਾਗਮ|احتفال بالأعياد|تہوار کی تقریب|উৎসব উদযাপন|Pagdiriwang ng holiday|Festtagsfeier|Celebrazione festiva
+Royal Emerald & Gold|Émeraude royale et or|Esmeralda real y oro|Esmeralda real e dourado|皇家祖母绿与金色|रॉयल पन्ना और सोना|ਰੌਇਲ ਪੰਨਾ ਅਤੇ ਸੋਨਾ|زمرد ملكي وذهبي|شاہی زمرد اور سنہری|রয়্যাল পান্না ও সোনালি|Royal emerald at gold|Königliches Smaragdgrün und Gold|Smeraldo reale e oro
+Ivory & Champagne|Ivoire et champagne|Marfil y champán|Marfim e champanhe|象牙白与香槟色|आइवरी और शैम्पेन|ਆਈਵਰੀ ਅਤੇ ਸ਼ੈਂਪੇਨ|عاجي وشامبانيا|آئیوری اور شیمپین|আইভরি ও শ্যাম্পেন|Ivory at champagne|Elfenbein und Champagner|Avorio e champagne
+Blush Romance|Romance poudrée|Romance rosa|Romance rosa|淡粉浪漫|गुलाबी रोमांस|ਗੁਲਾਬੀ ਰੋਮਾਂਸ|رومانسية وردية|گلابی رومان|গোলাপি রোমান্স|Blush romance|Puderrosa-Romantik|Romanticismo rosa
+Midnight & Gold|Minuit et or|Medianoche y oro|Meia-noite e dourado|午夜黑与金色|आधी रात और सोना|ਅੱਧੀ ਰਾਤ ਅਤੇ ਸੋਨਾ|أسود منتصف الليل وذهبي|آدھی رات اور سنہری|মধ্যরাত ও সোনালি|Midnight at gold|Mitternacht und Gold|Mezzanotte e oro
+Garden Elegance|Élégance du jardin|Elegancia de jardín|Elegância do jardim|花园雅致|बगीचे की सुंदरता|ਬਾਗ਼ ਦੀ ਸੁੰਦਰਤਾ|أناقة الحديقة|باغ کی خوبصورتی|বাগানের আভিজাত্য|Eleganteng hardin|Garteneleganz|Eleganza del giardino
+Blue & Silver|Bleu et argent|Azul y plata|Azul e prata|蓝色与银色|नीला और चांदी|ਨੀਲਾ ਅਤੇ ਚਾਂਦੀ|أزرق وفضي|نیلا اور چاندی|নীল ও রুপালি|Blue at silver|Blau und Silber|Blu e argento
+Lavender Dream|Rêve lavande|Sueño lavanda|Sonho lavanda|薰衣草之梦|लैवेंडर सपना|ਲੈਵੈਂਡਰ ਸੁਪਨਾ|حلم اللافندر|لیونڈر خواب|ল্যাভেন্ডার স্বপ্ন|Lavender dream|Lavendeltraum|Sogno lavanda
+Terracotta & Cream|Terracotta et crème|Terracota y crema|Terracota e creme|陶土色与奶油色|टेराकोटा और क्रीम|ਟੈਰਾਕੋਟਾ ਅਤੇ ਕਰੀਮ|تيراكوتا وكريمي|ٹیراکوٹا اور کریم|টেরাকোটা ও ক্রিম|Terracotta at cream|Terrakotta und Creme|Terracotta e crema
+Ruby Celebration|Célébration rubis|Celebración rubí|Celebração rubi|红宝石庆典|माणिक उत्सव|ਰੂਬੀ ਜਸ਼ਨ|احتفال ياقوتي|یاقوتی جشن|রুবি উদযাপন|Ruby celebration|Rubinfeier|Celebrazione rubino
+Winter White & Silver|Blanc hivernal et argent|Blanco invernal y plata|Branco de inverno e prata|冬日白与银色|सर्दियों का सफेद और चांदी|ਸਰਦੀਆਂ ਦਾ ਚਿੱਟਾ ਅਤੇ ਚਾਂਦੀ|أبيض شتوي وفضي|سردیوں کا سفید اور چاندی|শীতকালীন সাদা ও রুপালি|Winter white at silver|Winterweiß und Silber|Bianco invernale e argento
+Sunshine Celebration|Célébration ensoleillée|Celebración soleada|Celebração ensolarada|阳光庆典|धूप का उत्सव|ਧੁੱਪ ਦਾ ਜਸ਼ਨ|احتفال مشمس|دھوپ بھرا جشن|রৌদ্রোজ্জ্বল উদযাপন|Sunshine celebration|Sonnenscheinfeier|Celebrazione solare
+Modern Monochrome|Monochrome moderne|Monocromo moderno|Monocromático moderno|现代单色|आधुनिक मोनोक्रोम|ਆਧੁਨਿਕ ਮੋਨੋਕ੍ਰੋਮ|أحادي اللون عصري|جدید یک رنگ|আধুনিক একরঙা|Modern monochrome|Modernes Monochrom|Monocromatico moderno
 `;
 const dictionaries = Object.fromEntries(codes.map(c=>[c,new Map()]));
 for(const row of rows.trim().split('\n')){

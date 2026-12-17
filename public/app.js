@@ -72,6 +72,27 @@ const flowerStyles=[['none','No flowers'],['rose','Roses'],['hydrangea','Hydrang
 const ornamentStyles=[['none','No ornaments'],['leaves','Tropical leaves'],['butterfly','Butterflies'],['star','Stars'],['bauble','Hanging ornaments'],['bow','Decorative bows'],['lights','Fairy lights'],['feathers','Feathers'],['ribbon','Ribbons'],['lantern','Lanterns']];
 const placements=[['both','Both sides'],['left','Left side'],['right','Right side'],['top','Top corners']];
 const emptyDesign=()=>({fabric:'none',drape_style:'pleated',balloon_layout:'none',balloon_colours:[],flower:'none',flower_colour:'001',flower_place:'both',ornament:'none',ornament_colour:'gold',ornament_place:'top'});
+// Curated palettes pair decorative accents rather than randomly mixing colours.
+const autoThemes=[
+ {name:'Royal Emerald & Gold',events:['wedding','birthday','corporate','holiday'],match:['010','011','001','003','gold'],fabric:'gold',drape_style:'velvet',balloon_layout:'arch',balloon_colours:['010','gold','001'],flower:'hydrangea',flower_colour:'001',flower_place:'both',ornament:'leaves',ornament_colour:'gold',ornament_place:'top'},
+ {name:'Ivory & Champagne',events:['wedding','baby','corporate'],match:['001','003','004','021','022'],fabric:'003',drape_style:'pleated',balloon_layout:'both',balloon_colours:['001','004','gold'],flower:'rose',flower_colour:'001',flower_place:'both',ornament:'lights',ornament_colour:'gold',ornament_place:'top'},
+ {name:'Blush Romance',events:['wedding','birthday','baby'],match:['005','015','003','001','017','018'],fabric:'005',drape_style:'sheer',balloon_layout:'arch',balloon_colours:['005','003','rosegold'],flower:'peony',flower_colour:'005',flower_place:'both',ornament:'butterfly',ornament_colour:'rosegold',ornament_place:'top'},
+ {name:'Midnight & Gold',events:['birthday','corporate','graduation','holiday'],match:['002','008','023','009'],fabric:'002',drape_style:'velvet',balloon_layout:'both',balloon_colours:['002','gold','001'],flower:'orchid',flower_colour:'001',flower_place:'both',ornament:'star',ornament_colour:'gold',ornament_place:'top'},
+ {name:'Garden Elegance',events:['wedding','baby','birthday'],match:['006','010','011','012','001','003'],fabric:'006',drape_style:'sheer',balloon_layout:'left',balloon_colours:['006','003','001'],flower:'hydrangea',flower_colour:'001',flower_place:'both',ornament:'leaves',ornament_colour:'gold',ornament_place:'top'},
+ {name:'Blue & Silver',events:['birthday','baby','corporate','graduation'],match:['007','008','009','022','001'],fabric:'008',drape_style:'pleated',balloon_layout:'arch',balloon_colours:['007','009','silver'],flower:'orchid',flower_colour:'001',flower_place:'both',ornament:'star',ornament_colour:'silver',ornament_place:'top'},
+ {name:'Lavender Dream',events:['wedding','baby','birthday'],match:['013','014','005','001','003'],fabric:'013',drape_style:'sheer',balloon_layout:'right',balloon_colours:['013','014','001'],flower:'peony',flower_colour:'014',flower_place:'both',ornament:'butterfly',ornament_colour:'silver',ornament_place:'top'},
+ {name:'Terracotta & Cream',events:['wedding','birthday','baby'],match:['017','018','019','020','021','003','001'],fabric:'003',drape_style:'side',balloon_layout:'left',balloon_colours:['017','018','003'],flower:'pampas',flower_colour:'004',flower_place:'both',ornament:'feathers',ornament_colour:'004',ornament_place:'top'},
+ {name:'Ruby Celebration',events:['birthday','holiday','graduation'],match:['016','024','002','001','015'],fabric:'016',drape_style:'swag',balloon_layout:'arch',balloon_colours:['024','016','gold'],flower:'rose',flower_colour:'024',flower_place:'both',ornament:'lights',ornament_colour:'gold',ornament_place:'top'},
+ {name:'Winter White & Silver',events:['wedding','corporate','graduation','holiday'],match:['001','022','023','002','007','008'],fabric:'001',drape_style:'pleated',balloon_layout:'both',balloon_colours:['001','silver','022'],flower:'rose',flower_colour:'001',flower_place:'both',ornament:'bauble',ornament_colour:'silver',ornament_place:'top'},
+ {name:'Sunshine Celebration',events:['birthday','baby','graduation'],match:['019','018','001','003','004'],fabric:'003',drape_style:'swag',balloon_layout:'arch',balloon_colours:['019','018','001'],flower:'sunflower',flower_colour:'019',flower_place:'both',ornament:'bow',ornament_colour:'gold',ornament_place:'top'},
+ {name:'Modern Monochrome',events:['corporate','graduation','birthday','wedding'],match:['002','022','023','001'],fabric:'022',drape_style:'side',balloon_layout:'right',balloon_colours:['002','001','silver'],flower:'orchid',flower_colour:'001',flower_place:'both',ornament:'lights',ornament_colour:'silver',ornament_place:'top'}
+];
+const eventOccasions=[['any','Any occasion'],['wedding','Wedding'],['birthday','Birthday'],['baby','Baby shower'],['corporate','Corporate event'],['graduation','Graduation'],['holiday','Holiday celebration']];
+function autoDesignOptions(finish,occasion){
+ const list=autoThemes.filter(t=>occasion==='any'||t.events.includes(occasion));
+ return [...list].sort((a,b)=>Number(b.match.includes(finish))-Number(a.match.includes(finish)));
+}
+function makeAutoDesign(theme){const {name,events,match,...design}=theme;return {...emptyDesign(),...design,balloon_colours:[...theme.balloon_colours],theme:name};}
 const designColour=code=>designPalette().find(c=>c[0]===code);
 const styleName=(list,id)=>list.find(a=>a[0]===id)?.[1]||'';
 function hasDesign(d){return !!(d&&(d.fabric!=='none'||d.balloon_layout!=='none'||d.flower!=='none'||d.ornament!=='none'))}
@@ -82,6 +103,20 @@ function designControls(items,wrapper){
  const panel=node('details','','event-design-controls');panel.open=true;
  panel.append(node('summary','Customize event design'),node('p','Decorations are for visual inspiration only. We do not sell or rent balloons, fabric, flowers or ornaments.'));
  const fields=node('div','','event-design-fields'), palette=designPalette(), colourChoices=palette.map(c=>[c[0],c[1]]);
+ const auto=node('section','','auto-design-box');auto.append(node('h4','Automatic design'),node('p','Not sure what to choose? Get a coordinated look for your selected equipment.'));
+ const autoControls=node('div','','auto-design-actions'),occasionLabel=node('label','Event occasion'),occasion=node('select');occasion.setAttribute('aria-label','Event occasion');
+ for(const [v,t] of eventOccasions){const option=node('option',t);option.value=v;occasion.append(option)}occasionLabel.append(occasion);
+ const autoButton=node('button','Style it for me','auto-design-button');autoButton.type='button';const autoStatus=node('p','','auto-design-status');autoStatus.setAttribute('role','status');
+ autoControls.append(occasionLabel,autoButton);auto.append(autoControls,autoStatus);panel.append(auto);
+ const autoPositions=new Map();
+ autoButton.onclick=()=>{
+  const p=chosenProduct(items),finish=chosenColours.get(p.id)||'001',kind=occasion.value;
+  const options=autoDesignOptions(finish,kind);if(!options.length)return;
+  const key=p.id+':'+finish+':'+kind;const previous=autoPositions.get(key)||0;
+  let theme=options[previous%options.length];if(options.length>1&&eventDesigns.get(p.id)?.theme===theme.name)theme=options[(previous+1)%options.length];
+  autoPositions.set(key,options.indexOf(theme)+1);search.value='';results.replaceChildren();save(makeAutoDesign(theme));
+ };
+
  const searchBox=node('div','','decoration-search');const searchLabel=node('label','Search decorations'),search=node('input');search.type='search';search.placeholder='Try gold leaves, pink roses, velvet…';search.setAttribute('aria-label','Search decorations');searchLabel.append(search);const results=node('div','','decoration-results');results.setAttribute('aria-live','polite');searchBox.append(searchLabel,results);panel.append(searchBox);
  const section=(title)=>{const h=node('h4',title,'design-group-title');fields.append(h)};
  function select(labelText,choices,container=fields){const label=node('label',labelText),sel=node('select');sel.setAttribute('aria-label',labelText);for(const [v,t] of choices){const o=node('option',t);o.value=v;sel.append(o)}label.append(sel);container.append(label);return sel}
@@ -95,7 +130,7 @@ function designControls(items,wrapper){
  const download=node('button','Download design preview','outline-action');download.type='button';
  download.onclick=()=>{const canvas=wrapper.querySelector('canvas');if(!canvas)return;const product=chosenProduct(items),colour=colours.find(c=>c[0]===(chosenColours.get(product.id)||'001'))||colours[0];window.drawProductPreview(canvas,product,colour,designArt(product.id));canvas.toBlob(blob=>{if(!blob)return;const url=URL.createObjectURL(blob),a=node('a');a.href=url;a.download='Tdot-'+product.id+'-design.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)},'image/png')};
  const status=node('p','','event-design-summary');status.setAttribute('role','status');panel.append(fields,clear,download,status);wrapper.append(panel);
- function sync(){const d=eventDesigns.get(chosenProduct(items).id)||emptyDesign();fabric.value=d.fabric;drape.value=d.drape_style;layout.value=d.balloon_layout;balloons.forEach((sel,i)=>sel.value=d.balloon_colours[i]||'none');balloonGroup.hidden=d.balloon_layout==='none';flower.value=d.flower;flowerColour.value=d.flower_colour;flowerPlace.value=d.flower_place;flowerGroup.hidden=d.flower==='none';ornament.value=d.ornament;ornamentColour.value=d.ornament_colour;ornamentPlace.value=d.ornament_place;ornamentGroup.hidden=d.ornament==='none';status.textContent=hasDesign(d)?designSummary(d)+' — visual inspiration only.':'No decorative styling selected.'}
+ function sync(){const d=eventDesigns.get(chosenProduct(items).id)||emptyDesign();fabric.value=d.fabric;drape.value=d.drape_style;layout.value=d.balloon_layout;balloons.forEach((sel,i)=>sel.value=d.balloon_colours[i]||'none');balloonGroup.hidden=d.balloon_layout==='none';flower.value=d.flower;flowerColour.value=d.flower_colour;flowerPlace.value=d.flower_place;flowerGroup.hidden=d.flower==='none';ornament.value=d.ornament;ornamentColour.value=d.ornament_colour;ornamentPlace.value=d.ornament_place;ornamentGroup.hidden=d.ornament==='none';autoStatus.textContent=d.theme?d.theme:'';autoButton.textContent=d.theme?'Try another design':'Style it for me';status.textContent=hasDesign(d)?designSummary(d)+' — visual inspiration only.':'No decorative styling selected.'}
  function save(d){const p=chosenProduct(items);eventDesigns.set(p.id,d);previewActive.add(familyKey(p));renderCart();sync()}
  function apply(){const selected=[...new Set(balloons.map(s=>s.value).filter(c=>c!=='none'))];save({fabric:fabric.value,drape_style:drape.value,balloon_layout:layout.value,balloon_colours:layout.value==='none'?[]:selected.length?selected:['001'],flower:flower.value,flower_colour:flowerColour.value,flower_place:flowerPlace.value,ornament:ornament.value,ornament_colour:ornamentColour.value,ornament_place:ornamentPlace.value})}
  for(const sel of [fabric,drape,layout,...balloons,flower,flowerColour,flowerPlace,ornament,ornamentColour,ornamentPlace])sel.onchange=apply;
@@ -113,7 +148,7 @@ function designControls(items,wrapper){
  const localized=word=>window.TDotLang?.translate(word)||word;
  let matches=[];
  function findMatches(query){const words=query.split(/\s+/);return library.filter(v=>{const hay=v.words+' '+localized(v.label).toLowerCase();return words.every(w=>hay.includes(w)||w.length>3&&w.endsWith('s')&&hay.includes(w.slice(0,-1)))}).sort((a,b)=>Number(b.label.toLowerCase().includes(query))-Number(a.label.toLowerCase().includes(query)))}
- function applyMatches(itemsToApply){const d={...(eventDesigns.get(chosenProduct(items).id)||emptyDesign())};for(const m of itemsToApply)m.change(d);save(d);search.value='';results.replaceChildren()}
+ function applyMatches(itemsToApply){const d={...(eventDesigns.get(chosenProduct(items).id)||emptyDesign())};for(const m of itemsToApply)m.change(d);delete d.theme;save(d);search.value='';results.replaceChildren()}
  function showSearch(){const query=search.value.trim().toLowerCase();results.replaceChildren();matches=[];if(!query)return;
   const phrases=query.split(/\s+and\s+|[,;]+/).map(x=>x.trim()).filter(Boolean),groups=phrases.map(findMatches);
   matches=[...new Set(groups.flatMap(g=>g.slice(0,phrases.length>1?3:8)))].slice(0,12);
