@@ -1,5 +1,5 @@
 'use strict';
-/* Scale-aware, browser-rendered finish previews. These are design illustrations, not photographs. */
+/* Scale-aware product previews with photorealistic decorative assets. Composite concepts, not actual event photos. */
 (() => {
  const dimensions={
   'BP01-S':[24,48,2], 'BP01-M':[30,60,2], 'BP01-L':[36,72,2],
@@ -16,16 +16,50 @@
   const n=parseInt(hex.slice(1),16), channels=[n>>16,(n>>8)&255,n&255];
   return '#'+channels.map(v=>Math.round(v+(to-v)*a).toString(16).padStart(2,'0')).join('');
  };
+ // A same-origin photo atlas is loaded once. Recolour its photographic shading rather
+ // than painting flat shapes; all selected decoration colours remain independently editable.
+ const photoAtlas=new Image(), waiting=new Map(), spriteCache=new Map();
+ const spriteCells={"balloon":[0,0,158,192],"balloon-chrome":[192,0,182,192],"rose":[384,0,192,181],"hydrangea":[576,0,192,185],"peony":[768,0,192,185],"orchid":[0,192,181,192],"daisy":[192,192,192,192],"greenery":[384,192,173,192],"pampas":[576,192,156,192],"tulip":[768,192,126,192],"sunflower":[0,384,192,192],"leaves":[192,384,188,192],"butterfly":[384,384,192,146],"star":[576,384,192,186],"bauble":[768,384,149,192],"bow":[0,576,192,192],"lights":[192,576,192,149],"feathers":[384,576,174,192],"ribbon":[576,576,181,192],"lantern":[768,576,172,192],"fabric-pleated":[0,768,192,192],"fabric-velvet":[192,768,192,192],"fabric-sheer":[384,768,191,192],"fabric-swag":[576,768,192,192],"fabric-side":[768,768,192,192]};
+ let photoReady=false;
+ photoAtlas.onload=()=>{photoReady=true;for(const [canvas,args] of waiting)if(canvas.isConnected)draw(canvas,...args);waiting.clear()};
+ photoAtlas.onerror=()=>waiting.clear();
+ photoAtlas.src='/styled/decoration-photos-v1.webp';
+ const metallic=new Set(['#ce9d28','#b9bdc4','#c58e80']);
+ function sprite(name,hex){
+  const src=spriteCells[name];if(!photoReady||!src)return null;
+  const color=(hex||'#ffffff').toLowerCase(),key=name+'|'+color;
+  if(spriteCache.has(key))return spriteCache.get(key);
+  const [sx,sy,w,h]=src, c=document.createElement('canvas');c.width=w;c.height=h;
+  const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(photoAtlas,sx,sy,w,h,0,0,w,h);
+  if(color!=='natural'){
+   const data=g.getImageData(0,0,w,h),a=data.data,n=parseInt(color.slice(1),16),rgb=[n>>16,(n>>8)&255,n&255];
+   // Preserve intrinsic shadow detail and specular reflections for the selected material.
+   for(let i=0;i<a.length;i+=4){if(!a[i+3])continue;const l=(a[i]*.2126+a[i+1]*.7152+a[i+2]*.0722)/255;
+    for(let k=0;k<3;k++){const base=rgb[k],shade=l<.67?base*Math.pow(l/.67,1.35):base+(255-base)*Math.pow((l-.67)/.33,metallic.has(color)?1.9:3.8);a[i+k]=Math.max(0,Math.min(255,shade))}
+   }g.putImageData(data,0,0);
+  }
+  if(spriteCache.size>=140)spriteCache.delete(spriteCache.keys().next().value);spriteCache.set(key,c);return c;
+ }
  function draw(canvas,p,colour,design=null){
   if(!canvas||!p||!colour)return;
+  if(design&&!photoReady&&!photoAtlas.complete){waiting.set(canvas,[p,colour,design]);for(const c of waiting.keys())if(!c.isConnected)waiting.delete(c)}else waiting.delete(canvas);
   const ctx=canvas.getContext('2d');if(!ctx)return;
   const W=720,H=540;canvas.width=W;canvas.height=H;
   const id=family(p.id),d=dimensions[p.id]||[36,60,3],max=maxSizes[id]||[36,60],base=430;
   const scale=Math.min(420/max[0],335/max[1]),w=d[0]*scale,h=d[1]*scale,x=(W-w)/2,y=base-h;
   const finish=colour[2],dark=mix(finish,0,.27),line=mix(finish,0,.42),light=mix(finish,255,.28);
   const bg=ctx.createLinearGradient(0,0,0,H);bg.addColorStop(0,'#f8f5ee');bg.addColorStop(.78,'#f1e9dc');bg.addColorStop(1,'#e8dfd0');ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
-  // Optional fabric is shown as room draping, not as a change to the product finish.
-  if(design?.fabricHex){
+  function stamp(name,color,cx,cy,width,height,angle=0,shadow=true){
+   const img=sprite(name,color);if(!img)return false;
+   const scale=Math.min(width/img.width,height/img.height),sw=img.width*scale,sh=img.height*scale;
+   ctx.save();ctx.translate(cx,cy);ctx.rotate(angle);if(shadow){ctx.shadowColor='rgba(25,18,12,.24)';ctx.shadowBlur=5;ctx.shadowOffsetY=2}ctx.drawImage(img,-sw/2,-sh/2,sw,sh);ctx.restore();return true;
+  }
+  // Optional photographic fabric drapery is behind the selected equipment.
+  if(design?.fabricHex&&photoReady){
+   const f=design.fabricHex,style=design.drapeStyle||'pleated',img=sprite('fabric-'+style,f);
+   if(img){ctx.save();if(style==='side'){ctx.drawImage(img,0,0,W*.29,base+7);ctx.translate(W,0);ctx.scale(-1,1);ctx.drawImage(img,0,0,W*.29,base+7)}
+   else{ctx.globalAlpha=style==='sheer'?.82:1;ctx.drawImage(img,0,0,W,base+7)}ctx.restore()}
+  }else if(design?.fabricHex){
    const f=design.fabricHex,style=design.drapeStyle||'pleated';
    const drawFolds=(left,width,alpha=1,folds=30)=>{
     ctx.save();ctx.globalAlpha=alpha;
@@ -102,6 +136,7 @@
    points.sort((a,b)=>b.r-a.r);
    for(const b of points){
     const color=palette[b.i%palette.length],rx=b.r,ry=rx*1.12;
+    if(stamp(metallic.has(color.toLowerCase())?'balloon-chrome':'balloon',color,b.x,b.y,rx*2.15,ry*2.33,(seed(b.i,4)-.5)*.62))continue;
     ctx.save();ctx.translate(b.x,b.y);ctx.rotate((seed(b.i,4)-.5)*.58);
     ctx.shadowColor='#00000026';ctx.shadowBlur=5;ctx.shadowOffsetY=3;
     const g=ctx.createRadialGradient(-rx*.34,-ry*.42,1,0,0,rx*1.2);
@@ -120,12 +155,14 @@
    return [[accentLeft,base-28],[accentRight,base-28]];
   }
   function leaf(xx,yy,len,angle,color){
+   if(stamp(color==='#456747'?'greenery':'leaves',color==='#456747'?'natural':color,xx+Math.sin(angle)*len*.4,yy-Math.cos(angle)*len*.4,len*.85,len*1.28,angle,false))return;
    ctx.save();ctx.translate(xx,yy);ctx.rotate(angle);
    const g=ctx.createLinearGradient(0,-len,0,0);g.addColorStop(0,mix(color,255,.18));g.addColorStop(.5,color);g.addColorStop(1,mix(color,0,.24));
    path(c=>{c.moveTo(0,0);c.bezierCurveTo(-len*.4,-len*.28,-len*.27,-len*.75,0,-len);c.bezierCurveTo(len*.3,-len*.7,len*.43,-len*.22,0,0)},g,mix(color,0,.18));
    ctx.beginPath();ctx.moveTo(0,-len*.88);ctx.lineTo(0,-3);ctx.strokeStyle=mix(color,255,.32);ctx.lineWidth=1;ctx.stroke();ctx.restore();
   }
   function bloom(xx,yy,r,color,style){
+   if(stamp(style,style==='greenery'&&color==='#456747'?'natural':color,xx,yy,r*(style==='greenery'||style==='pampas'?3:2.6),r*(style==='greenery'||style==='pampas'?4.2:2.6),(xx%7-3)*.07))return;
    if(style==='greenery'){for(let j=0;j<7;j++)leaf(xx,yy,r*2,(j-3)*.45,color);return}
    if(style==='pampas'){for(let j=0;j<6;j++){ctx.save();ctx.translate(xx,yy);ctx.rotate((j-2.5)*.23);ctx.strokeStyle=mix(color,0,.25);ctx.beginPath();ctx.moveTo(0,8);ctx.lineTo(0,-r*2.8);ctx.stroke();for(let k=0;k<12;k++)ellipse((k%2?1:-1)*(3+k*.25),-r*2.7+k*1.7,4,7,mix(color,255,k/20),null);ctx.restore()}return}
    if(style==='tulip'){ctx.save();ctx.translate(xx,yy);path(t=>{t.moveTo(-r*.8,-r*.8);t.quadraticCurveTo(-r,r*.9,0,r*.8);t.quadraticCurveTo(r,r*.8,r*.8,-r*.8);t.lineTo(0,-r*.2);t.closePath()},gradient(-r,r*2,color));ctx.restore();return}
@@ -154,6 +191,12 @@
    const c=design.ornamentHex||'#CE9D28',style=design.ornamentStyle;
    for(const [xx,yy] of accentPositions(design.ornamentPlace)){
     const cy=design.ornamentPlace==='top'?yy-12:yy-37;
+    if(photoReady&&spriteCells[style]){
+     if(style==='leaves'||style==='feathers'){for(let j=0;j<3;j++)stamp(style,c,xx+(j-1)*13,cy+4,42,74,(j-1)*.62)}
+     else if(style==='lights'){stamp(style,c,xx,cy+10,95,75,0,false)}
+     else{for(let j=0;j<(style==='bow'?1:2);j++)stamp(style,c,xx+(style==='bow'?0:j*36-18),cy+j*17,style==='bow'?78:45,style==='ribbon'?83:51,(j-.5)*.22)}
+     continue;
+    }
     if(style==='leaves'){for(let j=0;j<5;j++)leaf(xx,cy+12,43+(j%3)*9,(j-2)*.64,c)}
     else if(style==='butterfly'){
      for(let j=0;j<2;j++){ctx.save();ctx.translate(xx+(j?22:-13),cy+j*21);ctx.rotate(j?.25:-.22);
@@ -182,7 +225,7 @@
   const widthLabel=id==='BP04'?'12 ft W':id==='FP'?d[0]+' in Ø':id==='TB'?d[0]+' in panel fit':d[0]+' in W';
   if(id!=='WS01')dim(x,base+36,x+w,base+36,widthLabel);
   if(id!=='TB'&&!design)dim(x-30,y,x-30,base,id==='BP04'?'Approx. 8 ft H':d[1]+' in H',true);
-  canvas.setAttribute('aria-label',p.name+' in '+colour[1]+', '+p.size+'. Illustrative size and colour preview.'+(design?' Decorative styling concept.':''));
+  canvas.setAttribute('aria-label',p.name+' in '+colour[1]+', '+p.size+'. Illustrative size and colour preview.'+(design?' Photorealistic decoration composite; visual inspiration only.':''));
  }
  window.drawProductPreview=draw;
 })();
