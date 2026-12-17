@@ -125,7 +125,7 @@ function render(){
  el('products').replaceChildren();const groups=new Map();
  for(const p of products.filter(p=>!el('category').value||p.category===el('category').value)){const name=p.name.replace(/ — (Small|Medium|Large)$/,'');if(!groups.has(name))groups.set(name,[]);groups.get(name).push(p)}
  for(const [name,items] of groups){
-  const c=node('article','','product catalogue-product');c.dataset.productIds=items.map(p=>p.id).join(',');
+  const c=node('article','','product catalogue-product');c.dataset.productIds=items.map(p=>p.id).join(',');c.dataset.canonicalName=name;
   c.append(node('h3',name),buildConfigurator(name,items));
   if(items[0].id==='BP04'){const specs=node('details','','size-disclosure');specs.append(node('summary','Full construction dimensions'),node('p',royalSpecs));c.append(specs)}
   el('products').append(c);
@@ -214,7 +214,7 @@ document.querySelectorAll('.gallery figure').forEach((figure,i)=>{
 });
 document.getElementById('products').addEventListener('click',e=>{
  const card=e.target.closest('.product');if(!card||e.target.closest('button,a,input,select,details,summary,label,.product-configurator'))return;
- const ids=(card.dataset.productIds||'').split(',');const items=products.filter(p=>ids.includes(p.id));if(items.length)showCatalogueDetails(card.querySelector('h3').textContent,items);
+ const ids=(card.dataset.productIds||'').split(',');const items=products.filter(p=>ids.includes(p.id));if(items.length)showCatalogueDetails(card.dataset.canonicalName,items);
 });
 
 /* Package estimates use existing catalogue IDs and the server-authoritative unit prices. */
@@ -340,3 +340,4 @@ updateCheckoutReview();
 
 function syncShopMode(){const mode=el('mode').value;document.querySelectorAll('.shop-mode [data-shop-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.shopMode===mode)))}
 document.querySelectorAll('[data-shop-mode]').forEach(b=>b.addEventListener('click',()=>{el('mode').value=b.dataset.shopMode;renderCart();syncFulfilment();syncShopMode()}));el('mode').addEventListener('change',syncShopMode);syncShopMode();
+

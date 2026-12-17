@@ -695,7 +695,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200,(BASE/'public'/path[1:]).read_bytes(),'image/webp',cache='public, max-age=86400')
         if path in { '/styled/'+name+'.webp' for name in ('rectangle','classic','rainbow','square','fluted','bar','champagne','cart','welcome','travel') }:
             return self.send(200,(BASE/'public'/path[1:]).read_bytes(),'image/webp',cache='public, max-age=86400')
-        files={'/policies':('policies.html','text/html'),'/account':('account.html','text/html'),'/account.js':('account.js','application/javascript'),'/owner':('owner.html','text/html'),'/owner.js':('owner.js','application/javascript'),'/':('index.html','text/html'),'/analytics.js':('analytics.js','application/javascript'),'/app.js':('app.js','application/javascript'),'/product-preview.js':('product-preview.js','application/javascript'),'/style.css':('style.css','text/css')}
+        files={'/policies':('policies.html','text/html'),'/account':('account.html','text/html'),'/account.js':('account.js','application/javascript'),'/owner':('owner.html','text/html'),'/owner.js':('owner.js','application/javascript'),'/':('index.html','text/html'),'/analytics.js':('analytics.js','application/javascript'),'/app.js':('app.js','application/javascript'),'/product-preview.js':('product-preview.js','application/javascript'),'/language.js':('language.js','application/javascript'),'/style.css':('style.css','text/css')}
         if path in files:
             name,mime=files[path]; return self.send(200,(BASE/'public'/name).read_bytes(),mime+'; charset=utf-8')
         return self.send(404,{'error':'Not found'})
@@ -1116,3 +1116,4 @@ if __name__=='__main__':
     Thread(target=pilot_recovery_check,daemon=True).start()
     Thread(target=stripe_self_check,daemon=True).start()
     ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler).serve_forever()
+
