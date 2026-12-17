@@ -144,10 +144,10 @@ def send_commercial_notice(r):
     q=r['quotation']
     f=q['fulfilment']
     pickup=q.get('pickup_preference')
-    lines=['New customer quotation request: '+r['reference'],'Name: '+r['name'],'Email: '+r['email'],'Type: '+q['mode'],'Event date: '+(q['event_date'] or 'Not selected')]
+    lines=['New customer order: '+r['reference'],'Name: '+r['name'],'Email: '+r['email'],'Type: '+q['mode'],'Event date: '+(q['event_date'] or 'Not selected')]
     lines.extend(i['name']+' x '+str(i['qty'])+' | '+i['colour_name'] for i in q['items'])
-    lines.extend(['Estimated subtotal CAD $'+format(q['subtotal']/100,'.2f'),'Fulfilment: '+f['method']+' '+(f['postal_code'] or ''),'Estimated delivery: '+('CAD $'+format(f['delivery_fee']/100,'.2f') if f['delivery_fee'] is not None else 'To be quoted'),'Pickup preference: '+(pickup['date']+' '+pickup['window'] if pickup else 'Not scheduled'),'Review in your owner dashboard. Not a confirmed booking or order.'])
-    payload={'sender':{'name':'T Dot Backdrops','email':sender},'to':[{'email':sender}],'subject':'New quotation request — '+r['reference'],'textContent':'\n'.join(lines)}
+    lines.extend(['Equipment subtotal CAD $'+format(q['subtotal']/100,'.2f'),'Fulfilment: '+f['method']+' '+(f['postal_code'] or ''),'Estimated delivery: '+('CAD $'+format(f['delivery_fee']/100,'.2f') if f['delivery_fee'] is not None else 'To be confirmed'),'Pickup preference: '+(pickup['date']+' '+pickup['window'] if pickup else 'Not scheduled'),'Review in your owner dashboard. Not a confirmed booking or order.'])
+    payload={'sender':{'name':'T Dot Backdrops','email':sender},'to':[{'email':sender}],'subject':'New order — '+r['reference'],'textContent':'\n'.join(lines)}
     req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
     with urlopen(req,timeout=10) as response:
         if response.status!=201:raise RuntimeError('Email delivery request failed')
@@ -163,3 +163,4 @@ def send_order_invoice(order):
     req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
     with urlopen(req,timeout=10) as response:
         if response.status!=201:raise RuntimeError('Email request failed')
+

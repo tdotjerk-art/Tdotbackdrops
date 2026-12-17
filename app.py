@@ -293,7 +293,7 @@ def commercial_request(c,data):
     preference=data.get('payment_preference','undecided')
     if preference not in ('cash','etransfer','undecided'):raise ValueError('Invalid payment preference')
     q['payment_preference']=preference
-    ref='Q-'+secrets.token_urlsafe(15)
+    ref='REQ-'+secrets.token_urlsafe(15)
     row=execute(c,"INSERT INTO commercial_requests(reference,request_key,created_at,contact_name,email,quotation,status) VALUES (?,?,?,?,?,?,'new') ON CONFLICT(request_key) DO NOTHING RETURNING reference",(ref,key,int(time.time()),name.strip(),email,json.dumps(q))).fetchone()
     if not row:
         # Never reveal stored contact data or quotations on a duplicate token.
@@ -877,11 +877,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200,{'ok':True,'reference':ref})
             except ValueError as e:return self.send(400,{'error':str(e)})
             except Exception:return self.send(503,{'error':'Order operation failed; refresh before retrying'})
-        if path in ('/api/quote-request','/api/owner/request-status'):
+        if path in ('/api/order-request','/api/quote-request','/api/owner/request-status'):
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
             if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
             if path=='/api/owner/request-status' and not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
-            if path=='/api/quote-request':
+            if path in ('/api/order-request','/api/quote-request'):
                 with MUTEX:
                     now=time.monotonic()
                     for k in list(RATE):

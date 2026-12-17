@@ -3,7 +3,22 @@
 'use strict';
 const languages = {en:'English',fr:'Français',es:'Español',pt:'Português',zh:'简体中文',hi:'हिन्दी',pa:'ਪੰਜਾਬੀ',ar:'العربية',ur:'اردو',bn:'বাংলা',tl:'Filipino',de:'Deutsch',it:'Italiano'};
 const codes=Object.keys(languages).slice(1);
-const rows=`Home|Accueil|Inicio|Início|首页|होम|ਮੁੱਖ ਪੰਨਾ|الرئيسية|ہوم|হোম|Home|Startseite|Home
+const rows=`Add to cart|Ajouter au panier|Añadir al carrito|Adicionar ao carrinho|加入购物车|कार्ट में जोड़ें|ਕਾਰਟ ਵਿੱਚ ਪਾਓ|أضف إلى السلة|کارٹ میں شامل کریں|কার্টে যোগ করুন|Idagdag sa cart|In den Warenkorb|Aggiungi al carrello
+Add selected size to cart|Ajouter la taille choisie au panier|Añadir tamaño elegido al carrito|Adicionar tamanho escolhido ao carrinho|将所选尺寸加入购物车|चुना आकार कार्ट में जोड़ें|ਚੁਣਿਆ ਆਕਾਰ ਕਾਰਟ ਵਿੱਚ ਪਾਓ|أضف المقاس المحدد إلى السلة|منتخب سائز کارٹ میں شامل کریں|নির্বাচিত আকার কার্টে যোগ করুন|Idagdag ang napiling laki sa cart|Gewählte Größe in den Warenkorb|Aggiungi la misura scelta al carrello
+Add complete trio to cart|Ajouter le trio complet au panier|Añadir el trío completo al carrito|Adicionar trio completo ao carrinho|将三件套加入购物车|पूरा तीन का सेट कार्ट में जोड़ें|ਪੂਰਾ ਤਿੰਨ ਦਾ ਸੈੱਟ ਕਾਰਟ ਵਿੱਚ ਪਾਓ|أضف الطقم الثلاثي إلى السلة|تینوں کا سیٹ کارٹ میں شامل کریں|তিনটির সেট কার্টে যোগ করুন|Idagdag ang tatlong piraso sa cart|Komplettes Dreierset in den Warenkorb|Aggiungi il trio completo al carrello
+Add complete Royal Arch to cart|Ajouter l’arche royale complète au panier|Añadir el arco real completo al carrito|Adicionar arco real completo ao carrinho|将完整皇家拱门加入购物车|पूरा रॉयल आर्च कार्ट में जोड़ें|ਪੂਰਾ ਰਾਇਲ ਆਰਚ ਕਾਰਟ ਵਿੱਚ ਪਾਓ|أضف القوس الملكي الكامل إلى السلة|مکمل رائل آرچ کارٹ میں شامل کریں|সম্পূর্ণ রয়্যাল আর্চ কার্টে যোগ করুন|Idagdag ang buong Royal Arch sa cart|Kompletten Royal Arch in den Warenkorb|Aggiungi l’arco reale completo al carrello
+Add rainbow arch to cart|Ajouter l’arche arc-en-ciel au panier|Añadir arco iris al carrito|Adicionar arco-íris ao carrinho|将彩虹拱门加入购物车|रेनबो आर्च कार्ट में जोड़ें|ਰੇਨਬੋ ਆਰਚ ਕਾਰਟ ਵਿੱਚ ਪਾਓ|أضف قوس قزح إلى السلة|رینبو آرچ کارٹ میں شامل کریں|রেইনবো আর্চ কার্টে যোগ করুন|Idagdag ang rainbow arch sa cart|Regenbogenbogen in den Warenkorb|Aggiungi arco arcobaleno al carrello
+Add package to cart|Ajouter le forfait au panier|Añadir paquete al carrito|Adicionar pacote ao carrinho|将套餐加入购物车|पैकेज कार्ट में जोड़ें|ਪੈਕੇਜ ਕਾਰਟ ਵਿੱਚ ਪਾਓ|أضف الباقة إلى السلة|پیکیج کارٹ میں شامل کریں|প্যাকেজ কার্টে যোগ করুন|Idagdag ang package sa cart|Paket in den Warenkorb|Aggiungi pacchetto al carrello
+Added to cart|Ajouté au panier|Añadido al carrito|Adicionado ao carrinho|已加入购物车|कार्ट में जोड़ा गया|ਕਾਰਟ ਵਿੱਚ ਪਾਇਆ|تمت الإضافة إلى السلة|کارٹ میں شامل ہوگیا|কার্টে যোগ হয়েছে|Naidagdag sa cart|Im Warenkorb|Aggiunto al carrello
+Order type|Type de commande|Tipo de pedido|Tipo de pedido|订单类型|ऑर्डर प्रकार|ਆਰਡਰ ਦੀ ਕਿਸਮ|نوع الطلب|آرڈر کی قسم|অর্ডারের ধরন|Uri ng order|Bestellart|Tipo di ordine
+Checkout|Paiement et commande|Finalizar pedido|Finalizar pedido|结账|चेकआउट|ਚੈੱਕਆਉਟ|إتمام الطلب|چیک آؤٹ|চেকআউট|Checkout|Zur Kasse|Cassa
+Proceed to checkout|Passer à la commande|Ir al pago|Ir para finalizar pedido|前往结账|चेकआउट पर जाएँ|ਚੈੱਕਆਉਟ ਤੇ ਜਾਓ|انتقل لإتمام الطلب|چیک آؤٹ پر جائیں|চেকআউটে যান|Magpatuloy sa checkout|Zur Kasse gehen|Procedi alla cassa
+Place order|Passer la commande|Realizar pedido|Fazer pedido|下单|ऑर्डर दें|ਆਰਡਰ ਕਰੋ|إرسال الطلب|آرڈر دیں|অর্ডার করুন|Mag-order|Bestellung aufgeben|Effettua ordine
+Equipment subtotal|Sous-total du matériel|Subtotal del equipo|Subtotal do equipamento|设备小计|उपकरण उप-योग|ਸਾਜ਼ੋ-ਸਾਮਾਨ ਦਾ ਉਪ-ਜੋੜ|المجموع الفرعي للمعدات|سامان کا ذیلی مجموعہ|সরঞ্জামের উপমোট|Subtotal ng kagamitan|Zwischensumme der Ausstattung|Subtotale attrezzatura
+Delivery|Livraison|Entrega|Entrega|配送|डिलीवरी|ਡਿਲਿਵਰੀ|التوصيل|ڈیلیوری|ডেলিভারি|Paghahatid|Lieferung|Consegna
+Order submitted|Commande envoyée|Pedido enviado|Pedido enviado|订单已提交|ऑर्डर भेजा गया|ਆਰਡਰ ਭੇਜਿਆ|تم إرسال الطلب|آرڈر بھیج دیا گیا|অর্ডার পাঠানো হয়েছে|Naipadala ang order|Bestellung gesendet|Ordine inviato
+Order and rental information|Informations de commande et location|Información de pedidos y alquiler|Informações de pedidos e aluguel|订单和租赁信息|ऑर्डर और किराये की जानकारी|ਆਰਡਰ ਅਤੇ ਕਿਰਾਏ ਦੀ ਜਾਣਕਾਰੀ|معلومات الطلب والتأجير|آرڈر اور کرائے کی معلومات|অর্ডার ও ভাড়ার তথ্য|Impormasyon sa order at rental|Bestell- und Mietinformationen|Informazioni su ordini e noleggio
+Home|Accueil|Inicio|Início|首页|होम|ਮੁੱਖ ਪੰਨਾ|الرئيسية|ہوم|হোম|Home|Startseite|Home
 Shop|Boutique|Tienda|Loja|商店|दुकान|ਦੁਕਾਨ|المتجر|دکان|দোকান|Mamili|Shop|Negozio
 Gallery|Galerie|Galería|Galeria|作品展示|गैलरी|ਗੈਲਰੀ|المعرض|گیلری|গ্যালারি|Galeriya|Galerie|Galleria
 Cart|Panier|Carrito|Carrinho|购物车|कार्ट|ਕਾਰਟ|السلة|کارٹ|কার্ট|Cart|Warenkorb|Carrello

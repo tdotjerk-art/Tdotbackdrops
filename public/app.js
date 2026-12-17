@@ -9,7 +9,7 @@ const extraLabel=(code,mode)=>code==='001'?'Included':'+'+money(colourExtra(code
 function node(tag,text,cls){const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;}
 function sizePicker(items){const d=node('details','','size-disclosure');d.append(node('summary','View all sizes / dimensions'));for(const p of items)d.append(node('p',p.name+' — '+p.size));return d;}
 
-function quoteButton(ids,label='Add to quote'){
+function quoteButton(ids,label='Add to cart'){
  const b=node('button',label,'quote-add');b.type='button';
  b.dataset.quoteIds=JSON.stringify(ids);b.dataset.quoteLabel=label;
  b.onclick=()=>{for(const id of ids){if(!cart.has(id))cart.set(id,1)}renderCart()};
@@ -18,7 +18,7 @@ function quoteButton(ids,label='Add to quote'){
 function refreshQuoteButton(b){
  const ids=JSON.parse(b.dataset.quoteIds),added=ids.every(id=>cart.has(id));
  b.disabled=added;b.classList.toggle('quote-added',added);
- b.textContent=added?(ids.length===1?'✓ Added to quote ('+cart.get(ids[0])+')':'✓ Package added'):b.dataset.quoteLabel;
+ b.textContent=added?(ids.length===1?'✓ Added to cart ('+cart.get(ids[0])+')':'✓ Package added'):b.dataset.quoteLabel;
 }
 function syncQuoteButtons(){document.querySelectorAll('button[data-quote-ids]').forEach(refreshQuoteButton)}
 
@@ -61,7 +61,7 @@ function syncProductColours(){
 
 const styledImageNames={'BP01':'rectangle','BP02':'classic','BP03':'rainbow','CS':'square','FP':'fluted','PB01':'bar','CW01':'champagne','CC01':'cart','WS01':'welcome','TB':'travel'};
 const stylingNote='Styled design reference. Balloons, drapery, florals and other decorative accessories are for inspiration only and are not sold or rented by T Dot Backdrops.';
-const royalSpecs='Complete seven-piece package: three wave arch sections and four half-round, flat-backed columns. Planned overall size: approximately 12 ft wide × 8 ft high at the highest point. Each upper arch section is 48 in wide × 36 in high, 4 in thick, with a 35 in wide opening. Each column is 60 in high with a nominal 13 in finished diameter. Standard white finish. Custom-made; final dimensions and availability confirmed before ordering. Delivery and installation quoted separately.';
+const royalSpecs='Complete seven-piece package: three wave arch sections and four half-round, flat-backed columns. Planned overall size: approximately 12 ft wide × 8 ft high at the highest point. Each upper arch section is 48 in wide × 36 in high, 4 in thick, with a 35 in wide opening. Each column is 60 in high with a nominal 13 in finished diameter. Standard white finish. Custom-made; final dimensions and availability confirmed before ordering. Delivery and installation are confirmed separately.';
 function productImage(p){if(p.id==='BP04')return '/royal-wave-triple-arch.webp';const key=p.id.replace(/-(S|M|L)$/,'');return styledImageNames[key]?'/styled/'+styledImageNames[key]+'.webp':''}
 // Decorative styling is a local visual concept only; never sent to the order API.
 const eventDesigns=new Map();
@@ -190,7 +190,7 @@ function buildConfigurator(name,items,modal=false){
  const colorLabel=node('label','Colour','config-label'),colorRow=node('div','','config-colour-row'),swatch=node('span','','config-swatch'),colorPick=node('select','','config-colour');swatch.setAttribute('aria-hidden','true');colorPick.setAttribute('aria-label','Colour for '+name);colorRow.append(swatch,colorPick);colorLabel.append(colorRow);controls.append(sizeLabel,colorLabel);
  const details=node('p','','config-dimensions');details.setAttribute('role','status');
  const price=node('p','','catalogue-price config-price');
- const quote=quoteButton([items[0].id],'Add selected item to quote');
+ const quote=quoteButton([items[0].id],'Add selected item to cart');
  sizePick.onchange=()=>{const prev=chosenProduct(items),next=items.find(p=>p.id===sizePick.value);if(!next)return;const current=chosenColours.get(prev.id)||'001';selectedSizes.set(key,next.id);if(!chosenColours.has(next.id))chosenColours.set(next.id,current);if(eventDesigns.has(prev.id)&&!eventDesigns.has(next.id)){const d=eventDesigns.get(prev.id);eventDesigns.set(next.id,{...d,balloon_colours:[...d.balloon_colours]})}previewActive.add(key);renderCart()};
  colorPick.onchange=()=>{const p=chosenProduct(items);chosenColours.set(p.id,colorPick.value);previewActive.add(key);renderCart()};
  root.append(media,note,controls,details,price,quote);
@@ -200,7 +200,7 @@ function buildConfigurator(name,items,modal=false){
   else{const customize=node('button','Customize event design','event-design-open outline-action');customize.type='button';customize.onclick=()=>showCatalogueDetails(name,items,true);root.append(customize);}
  }
  const pair=key==='FP'?flutedIds:key==='BP02'?trioIds:null;
- if(pair){const box=node('div','','config-trio'),pairText=node('p','Complete set of three','config-trio-title'),rate=node('p',money(packagePrice(pair,'sale'))+' purchase · '+money(packagePrice(pair,'rental'))+'/day','config-trio-rate');box.append(pairText,rate,quoteButton(pair,'Add complete trio to quote'));root.append(box)}
+ if(pair){const box=node('div','','config-trio'),pairText=node('p','Complete set of three','config-trio-title'),rate=node('p',money(packagePrice(pair,'sale'))+' purchase · '+money(packagePrice(pair,'rental'))+'/day','config-trio-rate');box.append(pairText,rate,quoteButton(pair,'Add complete trio to cart'));root.append(box)}
  configRegistry.set(root,{items,photo,canvas,note,styled,live,sizePick,colorPick,swatch,details,price,quote,stage,key,name,designUi});
  return root;
 }
@@ -218,7 +218,7 @@ function syncConfigurators(){
   c.details.textContent=p.size+' · '+colour[1];
   c.price.textContent=(c.items.length>1?'One item: ':'')+money(p.sale+colourExtra(code,'sale'))+' purchase · '+(Number(code)>6?'Purchase only':money(p.rental+colourExtra(code,'rental'))+'/day');
   const pair=c.key==='FP'?flutedIds:c.key==='BP02'?trioIds:null;const trioRate=root.querySelector('.config-trio-rate');if(pair&&trioRate){const codes=pair.map(id=>chosenColours.get(id)||'001');const sale=packagePrice(pair,'sale')+codes.reduce((sum,co)=>sum+colourExtra(co,'sale'),0);const rent=packagePrice(pair,'rental')+codes.reduce((sum,co)=>sum+colourExtra(co,'rental'),0);trioRate.textContent=money(sale)+' purchase · '+(codes.some(co=>Number(co)>6)?'Purchase only':money(rent)+'/day')+' ('+(codes.every(co=>co==='001')?'standard white':'selected colours')+')';}
-  c.quote.dataset.quoteIds=JSON.stringify([p.id]);c.quote.dataset.quoteLabel=c.key==='BP04'?'Add complete Royal Arch to quote':c.items.length>1?'Add selected size to quote':'Add to quote';c.quote.onclick=()=>{if(!cart.has(p.id))cart.set(p.id,1);renderCart()};refreshQuoteButton(c.quote);
+  c.quote.dataset.quoteIds=JSON.stringify([p.id]);c.quote.dataset.quoteLabel=c.key==='BP04'?'Add complete Royal Arch to cart':c.items.length>1?'Add selected size to cart':'Add to cart';c.quote.onclick=()=>{if(!cart.has(p.id))cart.set(p.id,1);renderCart()};refreshQuoteButton(c.quote);
   const active=previewActive.has(c.key);c.photo.hidden=active;c.canvas.hidden=!active;c.note.hidden=!active;c.styled.setAttribute('aria-pressed',String(!active));c.live.setAttribute('aria-pressed',String(active));
   if(active&&typeof window.drawProductPreview==='function')window.drawProductPreview(c.canvas,p,colour,designArt(p.id));if(c.designUi)c.designUi.sync();
  });
@@ -234,10 +234,11 @@ function render(){
  }
  syncProductColours();
 }
-function renderFeaturedRainbow(){const p=products.find(p=>p.id==='BP03'),root=el('rainbow-prices');if(!p||!root)return;root.replaceChildren(node('strong',money(p.sale)+' purchase · '+money(p.rental)+'/day'),node('p','7 ft high × 4 ft wide · Standard white'),quoteButton([p.id],'Add rainbow arch to estimate'));const b=node('button','Preview size and colour','outline-action');b.type='button';b.onclick=()=>{previewActive.add(familyKey(p));showCatalogueDetails(p.name,[p])};root.append(b);}
+function renderFeaturedRainbow(){const p=products.find(p=>p.id==='BP03'),root=el('rainbow-prices');if(!p||!root)return;root.replaceChildren(node('strong',money(p.sale)+' purchase · '+money(p.rental)+'/day'),node('p','7 ft high × 4 ft wide · Standard white'),quoteButton([p.id],'Add rainbow arch to cart'));const b=node('button','Preview size and colour','outline-action');b.type='button';b.onclick=()=>{previewActive.add(familyKey(p));showCatalogueDetails(p.name,[p])};root.append(b);}
 function colourPicker(id,mode){const wrap=node('div','','colour-picker');const selected=chosenColours.get(id)||'001';const choices=mode==='rental'?colours.slice(0,6):colours;const current=choices.find(c=>c[0]===selected)||choices[0];if(!current)return wrap;chosenColours.set(id,current[0]);const disclosure=node('details','','colour-disclosure');disclosure.append(node('summary','Change colour — '+current.join(' · ')+(current[0]!=='001'?' ('+extraLabel(current[0],mode)+'/unit)':'')));const grid=node('div','','colour-grid');for(const [code,name,hex] of choices){const b=node('button',code+' · '+name+' · '+hex+(code!=='001'?' ('+extraLabel(code,mode)+'/unit)':''),'colour-choice');b.type='button';b.setAttribute('aria-pressed',String(code===current[0]));const sw=node('span','','swatch swatch-'+code);b.prepend(sw);b.onclick=()=>{chosenColours.set(id,code);const p=products.find(x=>x.id===id);if(p){selectedSizes.set(familyKey(p),id);previewActive.add(familyKey(p))}renderCart()};grid.append(b)}disclosure.append(grid);wrap.append(disclosure);return wrap;}
-function renderCart(){syncProductColours();const mode=el('mode').value;el('dateWrap').hidden=mode!=='rental';el('items').replaceChildren();let total=0,count=0;for(const [id,q] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const picker=colourPicker(id,mode);const code=chosenColours.get(id)||'001';const unit=p[mode]+colourExtra(code,mode);total+=unit*q;count+=q;const l=node('div','','line'),qty=node('input');qty.type='number';qty.min=1;qty.max=20;qty.value=q;qty.setAttribute('aria-label','Quantity for '+p.name);qty.onchange=()=>{cart.set(id,Math.max(1,Math.min(20,Math.trunc(Number(qty.value)||1))));renderCart()};const rm=node('button','Remove');rm.onclick=()=>{cart.delete(id);renderCart()};l.append(node('span',p.name+' — '+money(unit)),qty,rm,picker);if(hasDesign(eventDesigns.get(id))){const design=node('div','','cart-design');design.append(node('p',designSummary(eventDesigns.get(id))+' — inspiration only (not included in your order).'));const edit=node('button','Edit event design','outline-action');edit.type='button';edit.onclick=()=>{selectedSizes.set(familyKey(p),p.id);showCatalogueDetails(p.name,products.filter(x=>familyKey(x)===familyKey(p)),true)};design.append(edit);l.append(design)}el('items').append(l)}const savings=trioDiscount(mode,cart);total-=savings;el('count').textContent=count;el('total').textContent=(savings?'Package savings: '+money(savings)+' · ':'')+'Estimated subtotal: '+money(total);const deposits=el('rentalDepositEstimate');deposits.hidden=mode!=='rental'||!count;deposits.textContent='Estimated rental reservation deposit (50% of equipment subtotal): '+money(Math.ceil(total/2))+' · Refundable damage deposit: from $100.00, separate from rental price. Final deposits, tax and delivery confirmed before payment.';el('submit').disabled=!cart.size;syncQuoteButtons();syncProductColours();}
-el('category').onchange=render;el('mode').onchange=renderCart;el('submit').onclick=async()=>{el('submit').disabled=true;el('status').textContent='Calculating estimate…';try{const r=await fetch('/api/test-quotes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:el('mode').value,event_date:el('date').value||null,fulfilment:el('fulfilment').value,postal_code:el('deliveryPostal').value,items:Array.from(cart,([id,qty])=>({id,qty,colour:chosenColours.get(id)||'001'}))})});const d=await r.json();if(!r.ok)throw Error(d.error);el('status').textContent='Estimate reference: '+d.reference+' · '+money(d.subtotal)+' equipment subtotal. '+(Number.isInteger(d.fulfilment?.delivery_fee)?'Estimated fulfilment: '+money(d.fulfilment.delivery_fee)+' · Combined before tax: '+money(d.subtotal+d.fulfilment.delivery_fee)+'. ':'Fulfilment fee to be confirmed. ')+'No payment or booking made. '+({accepted:'Confirmation email accepted by Brevo. Check your inbox.',failed:'Quotation saved, but email could not be requested. View it in My account; do not submit again.',rate_limited:'Quotation saved. Email limit reached; view it in My account.',sign_in_required:'Sign in before creating an estimate to save it to your account and receive a test email.',not_enabled:'Quotation saved; email is not enabled for this account.'}[d.email_status]||'')}catch(e){el('status').textContent=e.message}finally{el('submit').disabled=!cart.size}};
+function renderCart(){syncProductColours();const mode=el('mode').value;el('dateWrap').hidden=mode!=='rental';el('date').required=mode==='rental';el('items').replaceChildren();let total=0,count=0;for(const [id,q] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const picker=colourPicker(id,mode);const code=chosenColours.get(id)||'001';const unit=p[mode]+colourExtra(code,mode);total+=unit*q;count+=q;const l=node('div','','line'),qty=node('input');qty.type='number';qty.min=1;qty.max=20;qty.value=q;qty.setAttribute('aria-label','Quantity for '+p.name);qty.onchange=()=>{cart.set(id,Math.max(1,Math.min(20,Math.trunc(Number(qty.value)||1))));renderCart()};const rm=node('button','Remove');rm.onclick=()=>{cart.delete(id);renderCart()};l.append(node('span',p.name+' — '+money(unit)),qty,rm,picker);if(hasDesign(eventDesigns.get(id))){const design=node('div','','cart-design');design.append(node('p',designSummary(eventDesigns.get(id))+' — inspiration only (not included in your order).'));const edit=node('button','Edit event design','outline-action');edit.type='button';edit.onclick=()=>{selectedSizes.set(familyKey(p),p.id);showCatalogueDetails(p.name,products.filter(x=>familyKey(x)===familyKey(p)),true)};design.append(edit);l.append(design)}el('items').append(l)}const savings=trioDiscount(mode,cart);total-=savings;el('count').textContent=count;el('total').textContent=(savings?'Package savings: '+money(savings)+' · ':'')+'Equipment subtotal: '+money(total);const deposits=el('rentalDepositEstimate');deposits.hidden=mode!=='rental'||!count;deposits.textContent='Estimated rental reservation deposit (50% of equipment subtotal): '+money(Math.ceil(total/2))+' · Refundable damage deposit: from $100.00, separate from rental price. Final deposits, tax and delivery confirmed before payment.';el('submit').disabled=!cart.size;el('request-section').hidden=!cart.size;syncOrderButton();syncQuoteButtons();syncProductColours();}
+el('category').onchange=render;el('mode').onchange=renderCart;
+el('submit').onclick=()=>{if(!cart.size)return;el('request-section').scrollIntoView({behavior:'smooth',block:'start'});el('commercial-form').elements.name.focus({preventScroll:true})};
 fetch('/api/catalogue').then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{products=d.products;colours=d.colours||[];for(const cat of new Set(products.map(p=>p.category))){const o=node('option',cat);o.value=cat;el('category').append(o)}restoreReorder();render();renderFeaturedRainbow();renderCart();renderPackages()}).catch(()=>{el('products').textContent='Catalogue unavailable. Refresh to retry.'});
 
 /* Gallery detail sheet: concept-to-product associations remain unverified. */
@@ -260,7 +261,7 @@ function detailColours(){
  let selected='001';
  function draw(){grid.replaceChildren();const choices=mode.value==='rental'?colours.slice(0,6):colours;if(!choices.some(c=>c[0]===selected))selected='001';
  for(const [code,name,hex] of choices){const b=node('button',code+' · '+name+' · '+hex+(' ('+extraLabel(code,mode.value)+')'),'colour-choice');b.type='button';b.setAttribute('aria-pressed',String(code===selected));b.prepend(node('span','','swatch swatch-'+code));b.onclick=()=>{selected=code;draw();wrap.open=false;wrap.querySelector('summary').textContent='Colour '+code+' — '+name+' · '+hex+(code!=='001'?' ('+extraLabel(code,mode.value)+'/unit)':'')+' — change colour'};grid.append(b)}
- const c=choices.find(c=>c[0]===selected);status.textContent=c?'Selected: '+c.join(' · ')+' — choose this same code in your quote cart.':'Colour chart is loading. Reopen the details if necessary.';}
+ const c=choices.find(c=>c[0]===selected);status.textContent=c?'Selected: '+c.join(' · ')+' — choose this same code in your cart.':'Colour chart is loading. Reopen the details if necessary.';}
  mode.onchange=()=>{draw();wrap.querySelector('summary').textContent='Choose your colour — tap to view chart'};wrap.append(mode,status,grid,node('p','Digital colour references; actual paint finish may vary.'));draw();return wrap;
 }
 
@@ -273,7 +274,7 @@ function showDetails(title,img,link,items,concept){
  if(items.length)info.append(sizePicker(items));
  for(const p of items){
   const unit=node('article','','detail-unit');
-  unit.append(node('h3',p.name),node('p','Purchase: '+(p.sale===null?'Request quote':money(p.sale))),node('p','Rental: '+(p.rental===null?'Request quote':money(p.rental)+' / day')));
+  unit.append(node('h3',p.name),node('p','Purchase: '+(p.sale===null?'Contact us':money(p.sale))),node('p','Rental: '+(p.rental===null?'Contact us':money(p.rental)+' / day')));
   if(p.id){unit.append(productColourControls(p),quoteButton([p.id]));}
   info.append(unit);
  }
@@ -283,15 +284,15 @@ function showDetails(title,img,link,items,concept){
 }
 
 const gallerySets={
- 'F334A20F':{name:'Complete White Event Collection',rows:[['Classic arch backdrop trio','24 × 48, 30 × 60, 36 × 72 in',849.99,195],['Fluted pedestal trio','16 in diameter × 30 in high; 20 × 36; 18 × 24',749.99,150],['Classic portable bar','48 × 20 × 42 in',549.99,109.99],['Champagne wall — 24 glasses','36 × 72 in',549.99,149],['Classic candy cart','48 × 24 × 72 in',899.99,175],['Welcome stand','60 in high',149.99,35]],note:'Flowers, food, drinks, glassware and styling excluded. Larger custom dimensions quoted separately.'},
- '33CD7158':{name:'Classic Arch Backdrop Trio',rows:[['Small','24 × 48 in',249.99,45],['Medium','30 × 60 in',299.99,65],['Large','36 × 72 in',359.99,85]],note:'Larger 48 × 96 in concept arrangement available by custom quote.'},
+ 'F334A20F':{name:'Complete White Event Collection',rows:[['Classic arch backdrop trio','24 × 48, 30 × 60, 36 × 72 in',849.99,195],['Fluted pedestal trio','16 in diameter × 30 in high; 20 × 36; 18 × 24',749.99,150],['Classic portable bar','48 × 20 × 42 in',549.99,109.99],['Champagne wall — 24 glasses','36 × 72 in',549.99,149],['Classic candy cart','48 × 24 × 72 in',899.99,175],['Welcome stand','60 in high',149.99,35]],note:'Flowers, food, drinks, glassware and styling excluded. Contact us about larger custom dimensions.'},
+ '33CD7158':{name:'Classic Arch Backdrop Trio',rows:[['Small','24 × 48 in',249.99,45],['Medium','30 × 60 in',299.99,65],['Large','36 × 72 in',359.99,85]],note:'Larger 48 × 96 in concept arrangement is not a standard catalogue item.'},
  'C2E18B5B':{name:'Fluted Round Cake Pedestal Trio',rows:[['Short pedestal','18 in diameter × 24 in high',249.99,45],['Medium pedestal','16 in diameter × 30 in high',279.99,55],['Tall pedestal','20 in diameter × 36 in high',329.99,65]],note:'Backdrops, cake and flowers excluded. Final construction and availability confirmed before ordering.'},
- '85DC525A':{name:'Classic White Portable Bar',rows:[['Standard bar','48 × 20 × 42 in',549.99,109.99]],note:'Larger pictured concept: 72 × 24 × 42 in, custom quote. Decorations and drinks excluded.'},
- '528D8990':{name:'White Champagne Display Wall',rows:[['Standard 24-glass wall','36 × 72 in',549.99,149]],note:'The picture illustrates a larger capacity than the standard unit. Larger version by custom quote. Glassware, drinks and flowers excluded.'},
+ '85DC525A':{name:'Classic White Portable Bar',rows:[['Standard bar','48 × 20 × 42 in',549.99,109.99]],note:'Larger pictured concept: 72 × 24 × 42 in, not a standard catalogue item. Decorations and drinks excluded.'},
+ '528D8990':{name:'White Champagne Display Wall',rows:[['Standard 24-glass wall','36 × 72 in',549.99,149]],note:'The picture illustrates a larger capacity than the standard unit. Larger version is not a standard catalogue item. Glassware, drinks and flowers excluded.'},
  'C94CD805':{name:'Classic White Candy Cart',rows:[['Candy cart with canopy','48 × 24 × 72 in',899.99,175]],note:'Candy, jars, flowers and serving accessories excluded.'},
  '109D5548':{name:'Arched Welcome Sign Stand',rows:[['Welcome stand','60 in high',149.99,35]],note:'Flowers and personalized lettering excluded.'},
  'AF9167B6':{name:'Protective Backdrop Travel Bag Set',rows:[['Small bag','Fits 24 in panel',49,8],['Medium bag','Fits 30 in panel',59,10],['Large bag','Fits 36 in panel',79,12]],note:'Three-bag total: $187 purchase / $30 daily rental. Equipment not included.'},
- 'A0C41DDD':{name:'Custom Event Equipment Design Specifications',rows:[],note:'Reference drawing only; not a rental or sale unit. Concept arch arrangement: 48 × 96 in overall; panel widths 36, 48, 36 in. Round pedestals: 16 × 30, 20 × 36 and 18 × 24 in (diameter × height). Custom bar: 72 × 24 × 42 in. Custom manufacturing: request a quote.'}
+ 'A0C41DDD':{name:'Custom Event Equipment Design Specifications',rows:[],note:'Reference drawing only; not a rental or sale unit. Concept arch arrangement: 48 × 96 in overall; panel widths 36, 48, 36 in. Round pedestals: 16 × 30, 20 × 36 and 18 × 24 in (diameter × height). Custom bar: 72 × 24 × 42 in. Contact us about custom manufacturing.'}
 };
 
 const galleryPriceIds={
@@ -302,7 +303,7 @@ const galleryPriceIds={
  'AF9167B6':[['TB-S'],['TB-M'],['TB-L']]
 };
 function galleryRows(key,set){return set.rows.map(([name,size],i)=>{const ids=galleryPriceIds[key]?.[i];const matches=ids?.map(id=>products.find(p=>p.id===id));return {name,size,sale:matches?.every(Boolean)?packagePrice(ids,'sale'):null,rental:matches?.every(Boolean)?packagePrice(ids,'rental'):null}})}
-function galleryNote(set){return set.note.replace(/Equipment package total: \$2,300 purchase \/ \$799 daily rental\. /,'').replace(/Three-piece total: \$597 purchase \/ \$195 daily rental\. /,'').replace(/Proposed round-pedestal prices based on existing square-stand rates: \$357 purchase \/ \$120 daily rental for all three\. /,'Round pedestal pricing requires a custom quote. ').replace(/Three-bag total: \$187 purchase \/ \$30 daily rental\. /,'')}
+function galleryNote(set){return set.note.replace(/Equipment package total: \$2,300 purchase \/ \$799 daily rental\. /,'').replace(/Three-piece total: \$597 purchase \/ \$195 daily rental\. /,'').replace(/Proposed round-pedestal prices based on existing square-stand rates: \$357 purchase \/ \$120 daily rental for all three\. /,'Contact us about non-standard pedestal sizes. ').replace(/Three-bag total: \$187 purchase \/ \$30 daily rental\. /,'')}
 const styledGallery={'33CD7158':'classic','C2E18B5B':'fluted','C94CD805':'cart','528D8990':'champagne','85DC525A':'bar','109D5548':'welcome','AF9167B6':'travel'};
 document.querySelectorAll('.gallery figure').forEach((figure,i)=>{
  const link=figure.querySelector('a'), img=link.querySelector('img');
@@ -311,7 +312,7 @@ document.querySelectorAll('.gallery figure').forEach((figure,i)=>{
  const title=set.name; const styled=styledGallery[key];if(styled){img.src='/styled/'+styled+'.webp';img.alt=title+' — styled with colourful balloons';}
  const caption=node('figcaption',title+' · View details');figure.append(caption);
  link.setAttribute('aria-label','View details for '+title);
- link.addEventListener('click',e=>{e.preventDefault();const idsForConfig=galleryPriceIds[key]?.flat();const realItems=idsForConfig?.map(id=>products.find(p=>p.id===id));if(styled&&realItems?.length&&realItems.every(Boolean)){showCatalogueDetails(title,realItems);const orig=node('a','View original design reference');orig.href=link.href;orig.target='_blank';orig.rel='noopener';info.append(orig,node('p',galleryNote(set)));return;}showDetails(title,img.src,styled?img.src:link.href,galleryRows(key,set),false);if(styled){const orig=node('a','View original design reference');orig.href=link.href;orig.target='_blank';orig.rel='noopener';info.prepend(node('p',stylingNote),orig);} if(key==='33CD7158'||key==='C2E18B5B'){const ids=key==='33CD7158'?trioIds:flutedIds;const price=packagePrice(ids,'sale'),rent=packagePrice(ids,'rental');if(price!==null&&rent!==null){const saving=trioDiscount('sale',new Map(ids.map(id=>[id,1])));const bundle=node('article','','detail-unit');bundle.append(node('h3','Complete three-piece package'),node('p','Purchase: '+money(price)+' · Rental: '+money(rent)+' / day'),node('p','Includes all three pieces in standard white'+(saving?' · Save '+money(saving)+' on purchase':'')),quoteButton(ids,'Add complete trio to estimate'));info.prepend(bundle)}} if(!set.rows.length)info.replaceChildren(); if(!set.rows.length){const specs=node('details','','size-disclosure');specs.append(node('summary','View design sizes / specifications'),node('p',galleryNote(set)));info.append(specs)}else{const notes=info.querySelector('.size-disclosure');if(notes)notes.append(node('p',galleryNote(set)))} info.append(node('p','CAD before tax. Availability and orders require separate confirmation.'))});
+ link.addEventListener('click',e=>{e.preventDefault();const idsForConfig=galleryPriceIds[key]?.flat();const realItems=idsForConfig?.map(id=>products.find(p=>p.id===id));if(styled&&realItems?.length&&realItems.every(Boolean)){showCatalogueDetails(title,realItems);const orig=node('a','View original design reference');orig.href=link.href;orig.target='_blank';orig.rel='noopener';info.append(orig,node('p',galleryNote(set)));return;}showDetails(title,img.src,styled?img.src:link.href,galleryRows(key,set),false);if(styled){const orig=node('a','View original design reference');orig.href=link.href;orig.target='_blank';orig.rel='noopener';info.prepend(node('p',stylingNote),orig);} if(key==='33CD7158'||key==='C2E18B5B'){const ids=key==='33CD7158'?trioIds:flutedIds;const price=packagePrice(ids,'sale'),rent=packagePrice(ids,'rental');if(price!==null&&rent!==null){const saving=trioDiscount('sale',new Map(ids.map(id=>[id,1])));const bundle=node('article','','detail-unit');bundle.append(node('h3','Complete three-piece package'),node('p','Purchase: '+money(price)+' · Rental: '+money(rent)+' / day'),node('p','Includes all three pieces in standard white'+(saving?' · Save '+money(saving)+' on purchase':'')),quoteButton(ids,'Add complete trio to cart'));info.prepend(bundle)}} if(!set.rows.length)info.replaceChildren(); if(!set.rows.length){const specs=node('details','','size-disclosure');specs.append(node('summary','View design sizes / specifications'),node('p',galleryNote(set)));info.append(specs)}else{const notes=info.querySelector('.size-disclosure');if(notes)notes.append(node('p',galleryNote(set)))} info.append(node('p','CAD before tax. Availability and orders require separate confirmation.'))});
  caption.addEventListener('click',()=>link.click());
 });
 document.getElementById('products').addEventListener('click',e=>{
@@ -333,7 +334,7 @@ function renderPackages(){
  for(const pack of packages){
  const units=pack.ids.map(id=>products.find(p=>p.id===id));if(units.some(p=>!p))continue;
  const card=node('article','','product');card.append(node('h3',pack.name),node('p',units.map(p=>p.name).join(' · ')),node('p',money(packagePrice(pack.ids,'sale'))+' purchase · '+money(packagePrice(pack.ids,'rental'))+'/day, standard white'));
- const b=quoteButton(units.map(p=>p.id),'Add package to estimate');card.append(b);root.append(card)
+ const b=quoteButton(units.map(p=>p.id),'Add package to cart');card.append(b);root.append(card)
  }
 }
 function initEventPlanner(){
@@ -345,8 +346,8 @@ function initEventPlanner(){
  if(!dateInput.value||dateInput.value<localDay){result.textContent='Choose a valid upcoming event date.';return;}
  if(value&&!/^[ABCEGHJ-NPRSTVXY][0-9][ABCEGHJ-NPRSTV-Z][0-9][ABCEGHJ-NPRSTV-Z][0-9]$/.test(value)){result.textContent='Enter a valid Canadian postal code or leave it blank for Grab & Go.';return;}
  el('mode').value='rental';el('date').value=dateInput.value;if(value){el('fulfilment').value='delivery';el('deliveryPostal').value=value;syncFulfilment()}renderCart();
- result.textContent='Event date added to your estimate. '+(value?'Delivery to '+value.slice(0,3)+' '+value.slice(3)+' requires a separate quote. ':'Pickup requested. ')+'Checking inventory…';
- const day=dateInput.value;try{const r=await fetch('/api/availability?date='+encodeURIComponent(day));if(!r.ok)throw Error();const d=await r.json();if(dateInput.value!==day)return;const summary=Array.from(cart,([id,q])=>{const p=products.find(x=>x.id===id);return (p?.name||id)+': '+(Object.hasOwn(d.stock,id)?(d.stock[id]>=q?'quantity available in inventory':'insufficient stock'):'stock not configured')});result.textContent=(summary.length?summary.join(' · '):'Add items to your estimate to check individual stock.')+' — No reservation made. Colour, delivery and availability require final confirmation.';}catch{result.textContent='Inventory check unavailable. No reservation made.';}
+ result.textContent='Event date added to your cart. '+(value?'Delivery to '+value.slice(0,3)+' '+value.slice(3)+' requires delivery confirmation. ':'Pickup requested. ')+'Checking inventory…';
+ const day=dateInput.value;try{const r=await fetch('/api/availability?date='+encodeURIComponent(day));if(!r.ok)throw Error();const d=await r.json();if(dateInput.value!==day)return;const summary=Array.from(cart,([id,q])=>{const p=products.find(x=>x.id===id);return (p?.name||id)+': '+(Object.hasOwn(d.stock,id)?(d.stock[id]>=q?'quantity available in inventory':'insufficient stock'):'stock not configured')});result.textContent=(summary.length?summary.join(' · '):'Add items to your cart to check individual stock.')+' — No reservation made. Colour, delivery and availability require final confirmation.';}catch{result.textContent='Inventory check unavailable. No reservation made.';}
  };
  const file=el('design-inspiration');file.onchange=()=>{const f=file.files[0];const out=el('inspiration-status');if(!f){out.textContent='';return}if(!['image/jpeg','image/png','image/webp'].includes(f.type)||f.size>10*1024*1024){file.value='';out.textContent='Choose a JPG, PNG or WebP image under 10 MB.';return}out.textContent='Selected locally: '+f.name+'. This image has not been uploaded or sent.'};
 }
@@ -363,10 +364,10 @@ function initRentalCalendar(){
  const panel=node('div','','rental-calendar');panel.setAttribute('aria-label','Rental calendar');
  const controls=node('div','','calendar-controls'),prev=node('button','Previous'),next=node('button','Next'),title=node('strong');
  prev.type=next.type='button';title.setAttribute('aria-live','polite');controls.append(prev,title,next);
- const grid=node('div','','calendar-grid'),hint=node('p','Select a date to check the stock of items in your estimate. Dates are not confirmed bookings.','calendar-hint');
+ const grid=node('div','','calendar-grid'),hint=node('p','Select a date to check the stock of items in your cart. Dates are not confirmed bookings.','calendar-hint');
  panel.append(controls,grid,hint);input.closest('label').after(panel);
- const apply=el('planner-apply');apply.textContent='Check availability and update estimate';
- const intro=el('event-planner').querySelector('p');intro.textContent='Choose your event date, add equipment to your estimate and check configured inventory. All reservations require separate confirmation.';
+ const apply=el('planner-apply');apply.textContent='Check availability and update cart';
+ const intro=el('event-planner').querySelector('p');intro.textContent='Choose your event date, add equipment to your cart and check configured inventory. All reservations require separate confirmation.';
  let checkedVersion=0;
  function invalidate(){checkedVersion++;result.textContent='Availability not checked for the current selection. Select Check availability to update.'}
  function draw(){
@@ -412,29 +413,41 @@ async function syncFulfilment(){
  el('postalWrap').hidden=method!=='delivery';el('pickupPrefs').hidden=method!=='pickup';
  const out=el('fulfilmentNote');out.textContent=method==='pickup'?'Grab & Go selected — free. Location and time require confirmation.':method==='delivery'?'Enter your postal code for an estimated delivery fee.':'Delivery charges are not included.';
  if(method!=='delivery'||postal.replace(/\s/g,'').length!==6)return;
- try{const r=await fetch('/api/delivery-estimate?mode='+encodeURIComponent(mode)+'&postal='+encodeURIComponent(postal));const d=await r.json();if(v!==deliveryVersion)return;out.textContent=!r.ok?d.error:d.delivery_fee===null?(d.distance_km!=null?d.distance_km+' km — custom delivery quotation required.':'Delivery fee will be quoted separately.'):'Estimated delivery fee: '+money(d.delivery_fee)+' · '+(d.distance_km!=null?d.distance_km+' km driving, about '+d.estimated_minutes+' min (postal-code estimate)':d.zone)+'. Before tax; arrangements require confirmation.'}catch{if(v===deliveryVersion)out.textContent='Delivery fee will be confirmed separately.'}
+ try{const r=await fetch('/api/delivery-estimate?mode='+encodeURIComponent(mode)+'&postal='+encodeURIComponent(postal));const d=await r.json();if(v!==deliveryVersion)return;out.textContent=!r.ok?d.error:d.delivery_fee===null?(d.distance_km!=null?d.distance_km+' km — contact us to arrange delivery.':'Delivery fee requires confirmation.'):'Estimated delivery fee: '+money(d.delivery_fee)+' · '+(d.distance_km!=null?d.distance_km+' km driving, about '+d.estimated_minutes+' min (postal-code estimate)':d.zone)+'. Before tax; arrangements require confirmation.'}catch{if(v===deliveryVersion)out.textContent='Delivery fee will be confirmed separately.'}
 }
 el('fulfilment').addEventListener('change',syncFulfilment);el('deliveryPostal').addEventListener('input',syncFulfilment);el('mode').addEventListener('change',syncFulfilment);syncFulfilment();
 
-let commercialKey=null,commercialSignature=null;
-el('commercial-form').onsubmit=async e=>{
- e.preventDefault();const f=e.currentTarget,b=el('request-button'),out=el('request-status');if(b.disabled)return;
- if(!cart.size){out.textContent='Add equipment to your quote first.';return}
+let commercialKey=null,commercialSignature=null,commercialBusy=false,submittedSignature=null;
+function orderData(){
+ const f=el('commercial-form');
  const quotation={mode:el('mode').value,event_date:el('date').value||null,fulfilment:el('fulfilment').value,postal_code:el('deliveryPostal').value,items:Array.from(cart,([id,qty])=>({id,qty,colour:chosenColours.get(id)||'001'}))};
- const data={name:f.elements.name.value,email:f.elements.email.value,payment_preference:f.elements.payment_preference.value,consent:f.elements.consent.checked,quotation,...(quotation.fulfilment==='pickup'?{pickup_date:el('pickupDate').value,pickup_window:el('pickupWindow').value}:{})};
- const signature=JSON.stringify(data);if(signature!==commercialSignature){commercialKey=crypto.randomUUID();commercialSignature=signature}data.request_key=commercialKey;
- b.disabled=true;out.textContent='Sending your quotation request…';
- try{const r=await fetch('/api/quote-request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const d=await r.json();if(!r.ok)throw Error(d.error);out.textContent=d.status==='already_received'?'This request was already received. Please do not submit it again.':'Request received — '+d.reference+' · '+money(d.subtotal)+' equipment subtotal. '+(Number.isInteger(d.delivery_fee)?'Estimated delivery fee '+money(d.delivery_fee)+'. ':'Delivery fee not included. ')+'We will contact you to confirm details. No payment or reservation has been made.';b.textContent='✓ Request received';b.classList.add('quote-added');}
- catch(err){out.textContent=err.message||'Unable to send. Please try again.';b.disabled=false}
+ return {name:f.elements.name.value,email:f.elements.email.value,payment_preference:f.elements.payment_preference.value,consent:f.elements.consent.checked,quotation,...(quotation.fulfilment==='pickup'?{pickup_date:el('pickupDate').value,pickup_window:el('pickupWindow').value}:{})};
+}
+function syncOrderButton(){
+ const b=el('request-button'),submitted=submittedSignature===JSON.stringify(orderData());
+ b.disabled=!cart.size||commercialBusy||submitted;
+ b.textContent=commercialBusy?'Submitting your order…':submitted?'✓ Order submitted':'Place order';
+ b.classList.toggle('quote-added',submitted);
+}
+el('commercial-form').onsubmit=async e=>{
+ e.preventDefault();const b=el('request-button'),out=el('request-status');if(b.disabled||commercialBusy)return;
+ if(!cart.size){out.textContent='Add equipment to your cart first.';return}
+ if(el('mode').value==='rental'&&!el('date').reportValidity()){el('date').focus();return}
+ const data=orderData(),signature=JSON.stringify(data);if(signature!==commercialSignature){commercialKey=crypto.randomUUID();commercialSignature=signature}data.request_key=commercialKey;
+ commercialBusy=true;syncOrderButton();out.textContent='Submitting your order…';
+ try{const r=await fetch('/api/order-request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const d=await r.json();if(!r.ok)throw Error(d.error);submittedSignature=signature;out.textContent=d.status==='already_received'?'This order was already received. Please do not submit it again.':'Order request received — '+d.reference+' · '+money(d.subtotal)+' equipment subtotal. '+(Number.isInteger(d.delivery_fee)?'Estimated delivery fee '+money(d.delivery_fee)+'. ':'Delivery fee not included. ')+'Your order is pending confirmation. No payment or reservation has been made.'}
+ catch(err){out.textContent=err.message||'Unable to send. Please try again.'}
+ finally{commercialBusy=false;syncOrderButton()}
 };
-el('commercial-form').addEventListener('input',()=>{const b=el('request-button');b.disabled=false;b.textContent='Submit order request';b.classList.remove('quote-added')});
+el('commercial-form').addEventListener('input',syncOrderButton);
+for(const id of ['mode','date','fulfilment','deliveryPostal','pickupDate','pickupWindow'])el(id).addEventListener('input',syncOrderButton);
 
 function updateCheckoutReview(){
  const root=el('checkout-review');root.replaceChildren();
  if(!cart.size){root.append(node('p','Choose equipment above to begin your order.'));return}
  const mode=el('mode').value;root.append(node('p',mode==='rental'?'One-day rental · '+(el('date').value||'Choose event date'):'Purchase'));
  for(const [id,qty] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const colour=colours.find(c=>c[0]===(chosenColours.get(id)||'001'));root.append(node('p',p.name+' × '+qty+' · '+(colour?colour[1]:'White')))}
- root.append(node('p','Final total including applicable tax and delivery will be confirmed before payment.'));if([...cart.keys()].some(id=>hasDesign(eventDesigns.get(id))))root.append(node('p','All decorations are visual inspiration only and are not included in your order.'));
+ root.append(node('p',el('total').textContent));root.append(node('p','Applicable tax and delivery are confirmed before payment.'));if([...cart.keys()].some(id=>hasDesign(eventDesigns.get(id))))root.append(node('p','All decorations are visual inspiration only and are not included in your order.'));
 }
 new MutationObserver(updateCheckoutReview).observe(el('items'),{childList:true,subtree:true});
 for(const id of ['mode','date','fulfilment'])el(id).addEventListener('change',updateCheckoutReview);
