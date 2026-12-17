@@ -31,11 +31,11 @@
   if(spriteCache.has(key))return spriteCache.get(key);
   const [sx,sy,w,h]=src, c=document.createElement('canvas');c.width=w;c.height=h;
   const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(photoAtlas,sx,sy,w,h,0,0,w,h);
-  if(color!=='natural'){
+  if(color!=='natural'&&!/^#(?:fff(?:fff)?|f[0-9a-f]f[0-9a-f]f[0-9a-f])$/i.test(color)){
    const data=g.getImageData(0,0,w,h),a=data.data,n=parseInt(color.slice(1),16),rgb=[n>>16,(n>>8)&255,n&255];
    // Preserve intrinsic shadow detail and specular reflections for the selected material.
    for(let i=0;i<a.length;i+=4){if(!a[i+3])continue;const l=(a[i]*.2126+a[i+1]*.7152+a[i+2]*.0722)/255;
-    for(let k=0;k<3;k++){const base=rgb[k],shade=l<.67?base*Math.pow(l/.67,1.35):base+(255-base)*Math.pow((l-.67)/.33,metallic.has(color)?1.9:3.8);a[i+k]=Math.max(0,Math.min(255,shade))}
+    for(let k=0;k<3;k++){const base=rgb[k],shade=l<.82?base*Math.pow(l/.82,1.3):base+(255-base)*Math.pow((l-.82)/.18,metallic.has(color)?1.8:3.3);a[i+k]=Math.max(0,Math.min(255,shade))}
    }g.putImageData(data,0,0);
   }
   if(spriteCache.size>=140)spriteCache.delete(spriteCache.keys().next().value);spriteCache.set(key,c);return c;
@@ -58,7 +58,7 @@
   if(design?.fabricHex&&photoReady){
    const f=design.fabricHex,style=design.drapeStyle||'pleated',img=sprite('fabric-'+style,f);
    if(img){ctx.save();if(style==='side'){ctx.drawImage(img,0,0,W*.29,base+7);ctx.translate(W,0);ctx.scale(-1,1);ctx.drawImage(img,0,0,W*.29,base+7)}
-   else{ctx.globalAlpha=style==='sheer'?.82:1;ctx.drawImage(img,0,0,W,base+7)}ctx.restore()}
+   else{ctx.globalAlpha=style==='sheer'?.82:1;const repeat=style==='swag'?2:3,tile=W/repeat;for(let i=0;i<repeat;i++){ctx.save();ctx.translate(i*tile+(i%2?tile:0),0);if(i%2)ctx.scale(-1,1);ctx.drawImage(img,0,0,tile+.5,base+7);ctx.restore()}}ctx.restore()}
   }else if(design?.fabricHex){
    const f=design.fabricHex,style=design.drapeStyle||'pleated';
    const drawFolds=(left,width,alpha=1,folds=30)=>{
