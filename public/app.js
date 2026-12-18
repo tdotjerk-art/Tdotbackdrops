@@ -421,10 +421,16 @@ let commercialKey=null,commercialSignature=null,commercialBusy=false,submittedSi
 let pickupOptions={enabled:false};
 function pickupTotal(){
  if(!pickupOptions.enabled||!cart.size||el('mode').value!=='sale'||el('fulfilment').value!=='pickup')return null;
- let subtotal=0;
- for(const [id,qty] of cart){const p=products.find(row=>row.id===id);if(!p||(chosenColours.get(id)||'001')!=='001'||(pickupOptions.stock[id]||0)<qty)return null;subtotal+=p.sale*qty;}
+ let subtotal=0,made=0;
+ for(const [id,qty] of cart){
+  const p=products.find(row=>row.id===id),colour=chosenColours.get(id)||'001';if(!p)return null;
+  const ready=colour==='001'?Math.min(qty,pickupOptions.stock[id]||0):0;
+  const toMake=qty-ready;if(toMake&&!(pickupOptions.made_to_order||[]).includes(id))return null;
+  made+=toMake;subtotal+=(p.sale+colourExtra(colour,'sale'))*qty;
+ }
  subtotal-=trioDiscount('sale',cart);const tax=Math.floor((subtotal*pickupOptions.tax_bps+5000)/10000);
- return {tax,total:subtotal+tax};
+ const extra=Math.ceil(Math.max(0,made-2)/2),days=made?[5+extra*2,7+extra*3]:null;
+ return {tax,total:subtotal+tax,days,made};
 }
 async function refreshPickupOptions(){
  try{const r=await fetch('/api/instant-pickup/options');if(!r.ok)throw Error();pickupOptions=await r.json()}catch{pickupOptions={enabled:false}}
@@ -439,6 +445,8 @@ function syncOrderButton(){
  const b=el('request-button'),submitted=submittedSignature===JSON.stringify(orderData()),pay=pickupTotal();
  el('instant-pay-guidance').hidden=!pay;el('checkout-payment-guidance').style.display=pay?'none':'';el('request-pay-method').hidden=!!pay;el('request-pay-reminder').hidden=!!pay;
  b.disabled=!cart.size||commercialBusy||submitted;
+ if(pay&&pay.made){el('pickupDate').value='';el('pickupWindow').value='';}
+ el('pickupDate').disabled=!!(pay&&pay.made);el('pickupWindow').disabled=!!(pay&&pay.made);
  b.textContent=commercialBusy?(pay?'Opening Stripe…':'Submitting your order…'):submitted?'✓ Order submitted':pay?'Pay '+money(pay.total)+' by card':'Place order';
  b.classList.toggle('quote-added',submitted);
 }
@@ -446,10 +454,10 @@ el('commercial-form').onsubmit=async e=>{
  e.preventDefault();const b=el('request-button'),out=el('request-status');if(b.disabled||commercialBusy)return;
  if(!cart.size){out.textContent='Add equipment to your cart first.';return}
  if(el('mode').value==='rental'&&!el('date').reportValidity()){el('date').focus();return}
- const data=orderData(),pay=pickupTotal();if(pay)data.expected_total=pay.total;const signature=JSON.stringify(data);if(signature!==commercialSignature){commercialKey=crypto.randomUUID();commercialSignature=signature}data.request_key=commercialKey;
+ const data=orderData(),pay=pickupTotal();if(pay){data.expected_total=pay.total;data.expected_production_days=pay.days;}const signature=JSON.stringify(data);if(signature!==commercialSignature){commercialKey=crypto.randomUUID();commercialSignature=signature}data.request_key=commercialKey;
  commercialBusy=true;syncOrderButton();out.textContent='Submitting your order…';
  try{const r=await fetch(pay?'/api/instant-pickup/start':'/api/order-request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const d=await r.json();if(!r.ok)throw Error(d.error);if(pay){const url=new URL(d.url);if(url.protocol!=='https:'||url.hostname!=='checkout.stripe.com')throw Error('Invalid payment link');location.assign(url.href);return;}submittedSignature=signature;out.textContent=d.status==='already_received'?'This order was already received. Please do not submit it again.':'Order request received — '+d.reference+' · '+money(d.subtotal)+' equipment subtotal. '+(Number.isInteger(d.delivery_fee)?'Estimated delivery fee '+money(d.delivery_fee)+'. ':'Delivery fee not included. ')+'Your order is pending confirmation. No payment or reservation has been made.'}
- catch(err){out.textContent=err.message||'Unable to send. Please try again.'}
+ catch(err){out.textContent=err.message||'Unable to send. Please try again.';if(pay)refreshPickupOptions()}
  finally{commercialBusy=false;syncOrderButton()}
 };
 el('commercial-form').addEventListener('input',syncOrderButton);
@@ -460,7 +468,11 @@ function updateCheckoutReview(){
  if(!cart.size){root.append(node('p','Choose equipment above to begin your order.'));return}
  const mode=el('mode').value;root.append(node('p',mode==='rental'?'One-day rental · '+(el('date').value||'Choose event date'):'Purchase'));
  for(const [id,qty] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const colour=colours.find(c=>c[0]===(chosenColours.get(id)||'001'));root.append(node('p',p.name+' × '+qty+' · '+(colour?colour[1]:'White')))}
- root.append(node('p',el('total').textContent));const pay=pickupTotal();root.append(node('p',pay?'Free pickup · Tax '+money(pay.tax)+' · Final total '+money(pay.total):'Applicable tax and delivery are confirmed before payment.'));if([...cart.keys()].some(id=>hasDesign(eventDesigns.get(id))))root.append(node('p','All decorations are visual inspiration only and are not included in your order.'));
+ root.append(node('p',el('total').textContent));const pay=pickupTotal();root.append(node('p',pay?'Free pickup · Tax '+money(pay.tax)+' · Final total '+money(pay.total):'Applicable tax and delivery are confirmed before payment.'));if(pay){
+  root.append(node('p',pay.days?'Made to order: '+pay.made+' item(s), estimated '+pay.days.join('–')+' business days. Pickup arranged when ready.':'In stock; free pickup arranged with you.'));
+  const terms=pickupOptions.terms;if(terms){root.append(node('p',terms.name+' · '+terms.address+' · '+terms.phone+' · '+terms.email),node('p',terms.refund_policy));}
+ }
+ if([...cart.keys()].some(id=>hasDesign(eventDesigns.get(id))))root.append(node('p','All decorations are visual inspiration only and are not included in your order.'));
 }
 new MutationObserver(updateCheckoutReview).observe(el('items'),{childList:true,subtree:true});
 for(const id of ['mode','date','fulfilment'])el(id).addEventListener('change',updateCheckoutReview);
