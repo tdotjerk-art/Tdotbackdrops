@@ -83,6 +83,12 @@ def init():
         execute(c,'CREATE TABLE IF NOT EXISTS product_prices (product_id TEXT PRIMARY KEY, sale INTEGER NOT NULL CHECK(sale > 0), rental INTEGER NOT NULL CHECK(rental > 0))')
         # Apply the approved sale-price update once, preserving existing rental overrides.
         execute(c,'CREATE TABLE IF NOT EXISTS catalogue_migrations (id TEXT PRIMARY KEY)')
+        # The initial build ran one isolated stock fixture against this DB before
+        # the connection was corrected. It inserted one CS-S without an order.
+        # Remove only this known fixture, before automatic checkout can be enabled.
+        if DB_URL and os.getenv('INSTANT_PICKUP_ENABLED')!='1' and execute(c,"INSERT INTO catalogue_migrations (id) VALUES ('discard-build-fixture-20261217') ON CONFLICT(id) DO NOTHING RETURNING id").fetchone():
+            execute(c,"DELETE FROM sale_inventory WHERE product_id='CS-S' AND quantity=1 AND NOT EXISTS (SELECT 1 FROM instant_pickups)")
+
         if execute(c,"INSERT INTO catalogue_migrations (id) VALUES ('classic-arch-trio-price-20261216') ON CONFLICT(id) DO NOTHING RETURNING id").fetchone():
             for pid in TRIO_IDS:
                 execute(c,'UPDATE product_prices SET sale=? WHERE product_id=?',(BY_ID[pid]['sale'],pid))
