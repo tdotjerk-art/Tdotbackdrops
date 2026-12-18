@@ -10,3 +10,12 @@ This is a draft for standard-white, stocked pickup sales. Rentals, deliveries an
 - Extend and test rental date allocation, agreed deposits, fulfillment and return timing and damage deposits; confirm final delivery fees and terms before extending instant payment to deliveries.
 
 The current local unit suite passed; no real Stripe payment/session has been created. Do not merge or deploy this draft as an active payment flow.
+
+
+## Owner-confirmed made-to-order settings
+- Ontario HST: 13% (saved in Render for the next deployment; instant payments still disabled).
+- Some products are made to order; product-level fulfillment classification and quantities still needed.
+- 1–2 made-to-order items: 5–7 business days.
+- Add 2–3 business days per further pair or partial pair; e.g. 3–4 items: 7–10, 5–6: 9–13, 7–8: 11–16. No fixed quantity limit requested; the existing cart/backend capped quantities need a dedicated large-order workflow before removing limits.
+- Show this estimate before payment, measured in business days, and account for existing production backlog and pickup readiness. Do not represent an estimate as a guarantee.
+- Made-to-order payment flow is not enabled by this calculator alone.
