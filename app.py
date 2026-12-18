@@ -65,6 +65,10 @@ def init():
         execute(c,"CREATE TABLE IF NOT EXISTS commercial_requests (reference TEXT PRIMARY KEY, request_key TEXT UNIQUE NOT NULL, created_at BIGINT NOT NULL, contact_name TEXT NOT NULL, email TEXT NOT NULL, quotation TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('new','contacted','closed')), notice_status TEXT NOT NULL DEFAULT 'pending')")
         execute(c,"CREATE TABLE IF NOT EXISTS commercial_orders (reference TEXT PRIMARY KEY, request_reference TEXT UNIQUE NOT NULL REFERENCES commercial_requests(reference), created_at BIGINT NOT NULL, snapshot TEXT NOT NULL, total BIGINT NOT NULL, status TEXT NOT NULL CHECK(status IN ('confirmed','completed','cancelled')), tax BIGINT NOT NULL, delivery BIGINT NOT NULL)")
         instant_checkout.init(c,execute)
+        # Every listed product is approved for made-to-order sales by the owner.
+        # Keep any subsequent product-specific changes made in the dashboard.
+        for pid in BY_ID:
+            execute(c,'INSERT INTO made_to_order VALUES (?,1) ON CONFLICT(product_id) DO NOTHING',(pid,))
         execute(c,"CREATE TABLE IF NOT EXISTS manual_payments (reference TEXT PRIMARY KEY, order_reference TEXT NOT NULL REFERENCES commercial_orders(reference), created_at BIGINT NOT NULL, amount BIGINT NOT NULL CHECK(amount>0), method TEXT NOT NULL CHECK(method IN ('cash','etransfer','other')))")
         execute(c,"CREATE TABLE IF NOT EXISTS manual_refunds (reference TEXT PRIMARY KEY, order_reference TEXT NOT NULL REFERENCES commercial_orders(reference), created_at BIGINT NOT NULL, amount BIGINT NOT NULL CHECK(amount>0), method TEXT NOT NULL, reason TEXT NOT NULL)")
         execute(c,"CREATE TABLE IF NOT EXISTS order_notices (reference TEXT PRIMARY KEY, order_reference TEXT NOT NULL REFERENCES commercial_orders(reference), created_at BIGINT NOT NULL, status TEXT NOT NULL)")
@@ -114,7 +118,7 @@ def quote(data,price_products=None):
     price_map=BY_ID if price_products is None else {p['id']:p for p in price_products}
     if not isinstance(data,dict) or set(data)-{'mode','items','event_date','fulfilment','postal_code'}: raise ValueError('Invalid request')
     mode=data.get('mode'); items=data.get('items'); day=data.get('event_date')
-    if mode not in ('sale','rental') or not isinstance(items,list) or not 1<=len(items)<=20: raise ValueError('Invalid mode or cart')
+    if mode not in ('sale','rental') or not isinstance(items,list) or not 1<=len(items)<=len(price_map): raise ValueError('Invalid mode or cart')
     if mode=='rental':
         if not isinstance(day,str) or len(day)!=10 or date.fromisoformat(day)<date.today(): raise ValueError('Choose a future event date')
     else: day=None
@@ -122,7 +126,7 @@ def quote(data,price_products=None):
     for item in items:
         if not isinstance(item,dict) or set(item) not in ({'id','qty'},{'id','qty','colour'}): raise ValueError('Invalid item')
         pid=item['id']; q=item['qty']
-        if not isinstance(pid,str) or pid not in BY_ID or pid in seen or type(q) is not int or not 1<=q<=20: raise ValueError('Invalid product or quantity')
+        if not isinstance(pid,str) or pid not in BY_ID or pid in seen or type(q) is not int or not 1<=q<=(20 if mode=='rental' else 99999999): raise ValueError('Invalid product or quantity')
         seen.add(pid); p=price_map[pid]; code=item.get('colour','001')
         if not isinstance(code,str) or code not in COLOUR_BY_CODE or (mode=='rental' and code not in ('001','002','003','004','005','006')): raise ValueError('Invalid colour')
         unit=p[mode]+((1999 if mode=='rental' else 5999) if code != '001' else 0); total+=unit*q
