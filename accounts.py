@@ -168,3 +168,19 @@ def send_order_invoice(order):
     with urlopen(req,timeout=10) as response:
         if response.status!=201:raise RuntimeError('Email request failed')
 
+
+
+def send_paid_order_notice(order):
+    if not email_configured():raise RuntimeError('Email not configured')
+    sender=normalize_email(os.environ['BREVO_SENDER_EMAIL'])
+    q=order['quotation']
+    lines=['Paid order: '+order['reference'],'Buyer: '+order['name'],'Email: '+order['email'],'Payment received CAD $'+format(order['paid']/100,'.2f')]
+    lines.extend(i['name']+' x '+str(i['qty'])+' | '+i['colour_name'] for i in q['items'])
+    if q.get('production_business_days'):
+        a,b=q['production_business_days']
+        lines.append(f'Estimated production: {a}–{b} business days.')
+    lines.append('Review the paid order and arrange pickup in your owner dashboard.')
+    payload={'sender':{'name':'T Dot Backdrops','email':sender},'to':[{'email':sender}],'subject':'Paid order — '+order['reference'],'textContent':'\n'.join(lines)}
+    req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
+    with urlopen(req,timeout=10) as response:
+        if response.status!=201:raise RuntimeError('Email request failed')
