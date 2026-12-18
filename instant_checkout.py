@@ -1,4 +1,4 @@
-"""Opt-in guest checkout for counted white stock and Ontario pickup only."""
+"""Opt-in guest checkout for counted stock and approved made-to-order pickup purchases."""
 import json
 import os
 import re
@@ -22,11 +22,24 @@ def tax_bps():
     return int(value) if re.fullmatch(r'[0-9]{1,4}', value) and int(value) <= 3000 else None
 
 
+def terms():
+    name=os.getenv('CHECKOUT_BUSINESS_NAME','').strip()
+    address=os.getenv('CHECKOUT_BUSINESS_ADDRESS','').strip()
+    phone=os.getenv('CHECKOUT_BUSINESS_PHONE','').strip()
+    policy=os.getenv('CHECKOUT_REFUND_POLICY','').strip()
+    if not all((name,address,phone,policy)):
+        return None
+    return {'name':name,'address':address,'phone':phone,'refund_policy':policy,'email':'tdotbackdrops@gmail.com'}
+
+
 def enabled():
-    return os.getenv('INSTANT_PICKUP_ENABLED') == '1' and tax_bps() is not None and stripe_live.launch_enabled() and os.getenv('INSTANT_PICKUP_TERMS_CONFIRMED') == '1'
+    return os.getenv('INSTANT_PICKUP_ENABLED') == '1' and tax_bps() is not None and stripe_live.launch_enabled() and os.getenv('INSTANT_PICKUP_TERMS_CONFIRMED') == '1' and terms() is not None
 
 
 def init(c, run):
+    run(c, 'CREATE TABLE IF NOT EXISTS made_to_order (product_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))')
+    run(c, 'CREATE TABLE IF NOT EXISTS instant_session_attempts (reference TEXT PRIMARY KEY)')
+    run(c, 'CREATE TABLE IF NOT EXISTS instant_notifications (reference TEXT PRIMARY KEY, customer_status TEXT NOT NULL, owner_status TEXT NOT NULL)')
     run(c, 'CREATE TABLE IF NOT EXISTS sale_inventory (product_id TEXT PRIMARY KEY, quantity INTEGER NOT NULL CHECK(quantity>=0))')
     run(c, """CREATE TABLE IF NOT EXISTS instant_pickups (
         reference TEXT PRIMARY KEY REFERENCES commercial_orders(reference),
@@ -35,10 +48,10 @@ def init(c, run):
         items TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('reserved','paid','expired')))""")
 
 
-def final_price(q, rate):
+def final_price(q, rate, allow_custom=False):
     if q['mode'] != 'sale' or q['fulfilment']['method'] != 'pickup':
         raise ValueError('Instant payment is only available for pickup purchases.')
-    if any(item['colour'] != '001' for item in q['items']):
+    if not allow_custom and any(item['colour'] != '001' for item in q['items']):
         raise ValueError('Instant payment is only available for standard white stock.')
     if rate is None:
         raise ValueError('Final taxes are not configured.')
@@ -63,10 +76,10 @@ def reserve(c, app, data, now):
     if data.get('payment_preference') != 'undecided':
         raise ValueError('Use the card button for instant checkout.')
     q = app.quote(data.get('quotation'), app.current_products(c))
-    tax, total = final_price(q, tax_bps())
+    tax, total = final_price(q, tax_bps(), allow_custom=True)
     if expected != total:
         raise ValueError('The total changed. Review the updated amount before paying.')
-    payload = {k:v for k,v in data.items() if k != 'expected_total'}
+    payload = {k:v for k,v in data.items() if k not in ('expected_total','expected_production_days')}
     # The same checkout key is stable across retries. Existing sessions are not
     # shared based on an email address or a public order reference.
     prior = run(c, 'SELECT reference FROM instant_pickups WHERE request_key=?', (key,)).fetchone()
@@ -81,19 +94,37 @@ def reserve(c, app, data, now):
         raise ValueError('This checkout key has already been used.')
     if result['quotation']['items'] != q['items'] or result['quotation']['subtotal'] != q['subtotal']:
         raise ValueError('Price changed. Review the final total before paying.')
+    holds=[]
+    made=0
     for item in sorted(q['items'], key=lambda line:line['id']):
-        r = run(c, 'UPDATE sale_inventory SET quantity=quantity-? WHERE product_id=? AND quantity>=? RETURNING quantity',
-                (item['qty'],item['id'],item['qty'])).fetchone()
-        if r is None:
-            raise ValueError('An item is no longer available for instant checkout. No payment was taken.')
+        # Allow custom colours only when the product is approved for production.
+        pid,qty=item['id'],item['qty']
+        run(c,'INSERT INTO sale_inventory VALUES (?,0) ON CONFLICT(product_id) DO NOTHING',(pid,))
+        stock=run(c,'SELECT quantity FROM sale_inventory WHERE product_id=?'+(' FOR UPDATE' if app.DB_URL else ''),(pid,)).fetchone()[0]
+        available=min(stock,qty) if item['colour']=='001' else 0
+        needed=qty-available
+        if needed:
+            allowed=run(c,'SELECT enabled FROM made_to_order WHERE product_id=?',(pid,)).fetchone()
+            if not allowed or allowed[0]!=1:
+                raise ValueError('An item is no longer available for instant checkout. No payment was taken.')
+            made+=needed
+        if available:
+            run(c,'UPDATE sale_inventory SET quantity=quantity-? WHERE product_id=?',(available,pid))
+            holds.append({'id':pid,'qty':available})
+    estimate=list(production_business_days(made)) if made else None
+    if data.get('expected_production_days') != estimate:
+        raise ValueError('Availability or production time changed; please review the checkout again.')
+    if made and result['quotation'].get('pickup_preference'):
+        raise ValueError('Made-to-order pickup is arranged after production. Clear your preferred pickup date and time.')
+
     ref = 'ORD-' + secrets.token_urlsafe(12)
     snapshot = {'name':result['name'], 'email':result['email'],
-                'quotation':{**result['quotation'], 'payment_preference':'card', 'instant_pickup':True}}
+                'quotation':{**result['quotation'], 'payment_preference':'card', 'instant_pickup':True,'production_business_days':estimate,'made_to_order_quantity':made,'terms':terms()}}
     run(c, "INSERT INTO commercial_orders VALUES (?,?,?,?,?,'confirmed',?,0)",
         (ref,result['reference'],now,json.dumps(snapshot),total,tax))
     run(c, "UPDATE commercial_requests SET status='closed' WHERE reference=?", (result['reference'],))
     run(c, "INSERT INTO instant_pickups VALUES (?,?,?,?,NULL,?,'reserved')",
-        (ref,key,now,now+36*60,json.dumps(q['items'])))
+        (ref,key,now,now+36*60,json.dumps(holds)))
     return ref
 
 
@@ -112,6 +143,15 @@ def release(c, app, ref):
 
 def lock_order(c, app, ref):
     return app.execute(c, 'SELECT reference FROM commercial_orders WHERE reference=?'+(' FOR UPDATE' if app.DB_URL else ''), (ref,)).fetchone()
+
+
+def mark_session_attempt(c, app, ref, now):
+    if not app.DB_URL:
+        app.execute(c,'BEGIN IMMEDIATE')
+    lock_order(c,app,ref)
+    row=app.execute(c,'SELECT session_id,expires_at,status FROM instant_pickups WHERE reference=?',(ref,)).fetchone()
+    if row and row[2]=='reserved' and row[0] is None and row[1]-now>=31*60:
+        app.execute(c,'INSERT INTO instant_session_attempts VALUES (?) ON CONFLICT(reference) DO NOTHING',(ref,))
 
 
 def open_session(c, app, ref, now):
@@ -133,7 +173,8 @@ def open_session(c, app, ref, now):
         app.settle_live_session(c, sid)
         return None
     if expiry - now < 31*60:
-        release(c, app, ref)
+        if not run(c,'SELECT reference FROM instant_session_attempts WHERE reference=?',(ref,)).fetchone():
+            release(c, app, ref)
         return None
     sid, url, amount = stripe_live.create(order, app.public_index_origin(),
         idempotency='tdot-instant-'+ref, instant_expiry=expiry)
@@ -164,3 +205,24 @@ def reconcile(app):
                     release(c,app,ref)
         except Exception:
             print('Instant checkout reconciliation deferred; stock remains held.',flush=True)
+
+
+def deliver_paid_notices(app):
+    from accounts import send_order_invoice, send_paid_order_notice
+    with app.db() as c:
+        rows=app.execute(c,"SELECT reference FROM instant_notifications WHERE customer_status='pending' OR owner_status='pending' LIMIT 30").fetchall()
+    for (ref,) in rows:
+        for col,send in [('customer_status',send_order_invoice),('owner_status',send_paid_order_notice)]:
+            try:
+                with app.db() as c:
+                    claimed=app.execute(c,f"UPDATE instant_notifications SET {col}='sending' WHERE reference=? AND {col}='pending' RETURNING reference",(ref,)).fetchone()
+                    if not claimed:continue
+                    row=app.execute(c,'SELECT reference,request_reference,created_at,snapshot,total,status,tax,delivery FROM commercial_orders WHERE reference=?',(ref,)).fetchone()
+                    order=app.order_details(c,row)
+                send(order)
+                with app.db() as c:
+                    app.execute(c,f"UPDATE instant_notifications SET {col}='sent' WHERE reference=?",(ref,))
+            except Exception:
+                with app.db() as c:
+                    app.execute(c,f"UPDATE instant_notifications SET {col}='failed' WHERE reference=? AND {col}='sending'",(ref,))
+                print('Paid order email requires review.',flush=True)
