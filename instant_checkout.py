@@ -8,6 +8,15 @@ import time
 import stripe_live
 
 
+def production_business_days(quantity):
+    """Confirmed made-to-order estimate: 5–7 days for the first two,
+    then 2–3 business days per additional pair or partial pair."""
+    if type(quantity) is not int or quantity < 1:
+        raise ValueError('Invalid production quantity.')
+    extra_pairs = (max(0, quantity - 2) + 1) // 2
+    return 5 + 2 * extra_pairs, 7 + 3 * extra_pairs
+
+
 def tax_bps():
     value = os.getenv('INSTANT_PICKUP_TAX_BPS', '')
     return int(value) if re.fullmatch(r'[0-9]{1,4}', value) and int(value) <= 3000 else None
