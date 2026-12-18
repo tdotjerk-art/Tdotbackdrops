@@ -21,6 +21,7 @@ def invoice_pdf(o):
     if savings>0: rows.append([p('Package savings'),p(''),p(''),p('-'+format(savings/100,'.2f'))])
     t=Table(rows,colWidths=[258,48,100,122],repeatRows=1)
     t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#dce8e1')),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),8),('LINEBELOW',(0,0),(-1,-1),.5,colors.lightgrey)]))
-    story.extend([t,Spacer(1,16),p('Equipment subtotal: '+money(q['subtotal'])),p('Delivery: '+money(o['delivery'])),p('Applicable tax recorded: '+money(o['tax'])),Paragraph('Total: '+money(o['total']),styles['Heading2']),p('Payments received: '+money(o.get('received',o['paid']))),p('Refunds recorded: '+money(o.get('refunded',0))),p('Net payments: '+money(o['paid'])),p('Balance: '+money(o['balance'])),p('Contact: tdotbackdrops@gmail.com'),p('Manual payment record. No online payment was processed.')])
+    story.extend([t,Spacer(1,16),p('Equipment subtotal: '+money(q['subtotal'])),p('Delivery: '+money(o['delivery'])),p('Applicable tax recorded: '+money(o['tax'])),Paragraph('Total: '+money(o['total']),styles['Heading2']),p('Payments received: '+money(o.get('received',o['paid']))),p('Refunds recorded: '+money(o.get('refunded',0))),p('Net payments: '+money(o['paid'])),p('Balance: '+money(o['balance'])),p('Contact: tdotbackdrops@gmail.com'),p('Card payment verified by Stripe.' if q.get('instant_pickup') and o['paid']>0 else 'Payment status as recorded by T Dot Backdrops.')])
     doc.build(story)
     return out.getvalue()
+
