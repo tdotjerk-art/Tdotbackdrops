@@ -418,24 +418,37 @@ async function syncFulfilment(){
 el('fulfilment').addEventListener('change',syncFulfilment);el('deliveryPostal').addEventListener('input',syncFulfilment);el('mode').addEventListener('change',syncFulfilment);syncFulfilment();
 
 let commercialKey=null,commercialSignature=null,commercialBusy=false,submittedSignature=null;
+let pickupOptions={enabled:false};
+function pickupTotal(){
+ if(!pickupOptions.enabled||!cart.size||el('mode').value!=='sale'||el('fulfilment').value!=='pickup')return null;
+ let subtotal=0;
+ for(const [id,qty] of cart){const p=products.find(row=>row.id===id);if(!p||(chosenColours.get(id)||'001')!=='001'||(pickupOptions.stock[id]||0)<qty)return null;subtotal+=p.sale*qty;}
+ subtotal-=trioDiscount('sale',cart);const tax=Math.floor((subtotal*pickupOptions.tax_bps+5000)/10000);
+ return {tax,total:subtotal+tax};
+}
+async function refreshPickupOptions(){
+ try{const r=await fetch('/api/instant-pickup/options');if(!r.ok)throw Error();pickupOptions=await r.json()}catch{pickupOptions={enabled:false}}
+ syncOrderButton();updateCheckoutReview();
+}
 function orderData(){
  const f=el('commercial-form');
  const quotation={mode:el('mode').value,event_date:el('date').value||null,fulfilment:el('fulfilment').value,postal_code:el('deliveryPostal').value,items:Array.from(cart,([id,qty])=>({id,qty,colour:chosenColours.get(id)||'001'}))};
- return {name:f.elements.name.value,email:f.elements.email.value,payment_preference:f.elements.payment_preference.value,consent:f.elements.consent.checked,quotation,...(quotation.fulfilment==='pickup'?{pickup_date:el('pickupDate').value,pickup_window:el('pickupWindow').value}:{})};
+ return {name:f.elements.name.value,email:f.elements.email.value,payment_preference:pickupTotal()?'undecided':f.elements.payment_preference.value,consent:f.elements.consent.checked,quotation,...(quotation.fulfilment==='pickup'?{pickup_date:el('pickupDate').value,pickup_window:el('pickupWindow').value}:{})};
 }
 function syncOrderButton(){
- const b=el('request-button'),submitted=submittedSignature===JSON.stringify(orderData());
+ const b=el('request-button'),submitted=submittedSignature===JSON.stringify(orderData()),pay=pickupTotal();
+ el('instant-pay-guidance').hidden=!pay;el('checkout-payment-guidance').style.display=pay?'none':'';el('request-pay-method').hidden=!!pay;el('request-pay-reminder').hidden=!!pay;
  b.disabled=!cart.size||commercialBusy||submitted;
- b.textContent=commercialBusy?'Submitting your order…':submitted?'✓ Order submitted':'Place order';
+ b.textContent=commercialBusy?(pay?'Opening Stripe…':'Submitting your order…'):submitted?'✓ Order submitted':pay?'Pay '+money(pay.total)+' by card':'Place order';
  b.classList.toggle('quote-added',submitted);
 }
 el('commercial-form').onsubmit=async e=>{
  e.preventDefault();const b=el('request-button'),out=el('request-status');if(b.disabled||commercialBusy)return;
  if(!cart.size){out.textContent='Add equipment to your cart first.';return}
  if(el('mode').value==='rental'&&!el('date').reportValidity()){el('date').focus();return}
- const data=orderData(),signature=JSON.stringify(data);if(signature!==commercialSignature){commercialKey=crypto.randomUUID();commercialSignature=signature}data.request_key=commercialKey;
+ const data=orderData(),pay=pickupTotal();if(pay)data.expected_total=pay.total;const signature=JSON.stringify(data);if(signature!==commercialSignature){commercialKey=crypto.randomUUID();commercialSignature=signature}data.request_key=commercialKey;
  commercialBusy=true;syncOrderButton();out.textContent='Submitting your order…';
- try{const r=await fetch('/api/order-request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const d=await r.json();if(!r.ok)throw Error(d.error);submittedSignature=signature;out.textContent=d.status==='already_received'?'This order was already received. Please do not submit it again.':'Order request received — '+d.reference+' · '+money(d.subtotal)+' equipment subtotal. '+(Number.isInteger(d.delivery_fee)?'Estimated delivery fee '+money(d.delivery_fee)+'. ':'Delivery fee not included. ')+'Your order is pending confirmation. No payment or reservation has been made.'}
+ try{const r=await fetch(pay?'/api/instant-pickup/start':'/api/order-request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const d=await r.json();if(!r.ok)throw Error(d.error);if(pay){const url=new URL(d.url);if(url.protocol!=='https:'||url.hostname!=='checkout.stripe.com')throw Error('Invalid payment link');location.assign(url.href);return;}submittedSignature=signature;out.textContent=d.status==='already_received'?'This order was already received. Please do not submit it again.':'Order request received — '+d.reference+' · '+money(d.subtotal)+' equipment subtotal. '+(Number.isInteger(d.delivery_fee)?'Estimated delivery fee '+money(d.delivery_fee)+'. ':'Delivery fee not included. ')+'Your order is pending confirmation. No payment or reservation has been made.'}
  catch(err){out.textContent=err.message||'Unable to send. Please try again.'}
  finally{commercialBusy=false;syncOrderButton()}
 };
@@ -447,11 +460,30 @@ function updateCheckoutReview(){
  if(!cart.size){root.append(node('p','Choose equipment above to begin your order.'));return}
  const mode=el('mode').value;root.append(node('p',mode==='rental'?'One-day rental · '+(el('date').value||'Choose event date'):'Purchase'));
  for(const [id,qty] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const colour=colours.find(c=>c[0]===(chosenColours.get(id)||'001'));root.append(node('p',p.name+' × '+qty+' · '+(colour?colour[1]:'White')))}
- root.append(node('p',el('total').textContent));root.append(node('p','Applicable tax and delivery are confirmed before payment.'));if([...cart.keys()].some(id=>hasDesign(eventDesigns.get(id))))root.append(node('p','All decorations are visual inspiration only and are not included in your order.'));
+ root.append(node('p',el('total').textContent));const pay=pickupTotal();root.append(node('p',pay?'Free pickup · Tax '+money(pay.tax)+' · Final total '+money(pay.total):'Applicable tax and delivery are confirmed before payment.'));if([...cart.keys()].some(id=>hasDesign(eventDesigns.get(id))))root.append(node('p','All decorations are visual inspiration only and are not included in your order.'));
 }
 new MutationObserver(updateCheckoutReview).observe(el('items'),{childList:true,subtree:true});
 for(const id of ['mode','date','fulfilment'])el(id).addEventListener('change',updateCheckoutReview);
 updateCheckoutReview();
+refreshPickupOptions();
+async function showPickupReturn(){
+ const query=new URLSearchParams(location.search),session=query.get('pickup_payment'),cancelled=query.has('pickup_unpaid');
+ if(!session&&!cancelled)return;
+ const out=el('instant-return'),section=el('request-section');section.before(out);out.hidden=false;
+ out.textContent=session?'Verifying your card payment. Please do not pay again.':'You left the payment page. No new payment was taken by returning here.';
+ out.focus();out.scrollIntoView();
+ if(!session)return;
+ for(let count=0;count<8;count++){
+  try{
+   const r=await fetch('/api/instant-pickup/status?session='+encodeURIComponent(session)), d=await r.json();
+   if(r.ok&&d.status==='paid'){out.textContent='Payment verified. Order '+d.reference+'. We will contact you to arrange free pickup.';return;}
+   if(r.ok&&d.status==='expired'){out.textContent='This checkout expired without payment.';return;}
+  }catch{}
+  await new Promise(resolve=>setTimeout(resolve,2500));
+ }
+ out.textContent='Payment has not been verified yet. Do not pay again. Refresh to check or contact T Dot Backdrops if you received a Stripe receipt.';
+}
+showPickupReturn();
 
 function syncShopMode(){const mode=el('mode').value;document.querySelectorAll('.shop-mode [data-shop-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.shopMode===mode)))}
 document.querySelectorAll('[data-shop-mode]').forEach(b=>b.addEventListener('click',()=>{el('mode').value=b.dataset.shopMode;renderCart();syncFulfilment();syncShopMode()}));el('mode').addEventListener('change',syncShopMode);syncShopMode();
