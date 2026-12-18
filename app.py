@@ -3,6 +3,8 @@ import json, os, sqlite3, secrets, time, re
 import accounts
 import stripe_sandbox
 import stripe_live
+import instant_checkout
+import sys
 import visitor_analytics
 from http.cookies import SimpleCookie
 from threading import BoundedSemaphore
@@ -62,6 +64,7 @@ def init():
         execute(c,'CREATE TABLE IF NOT EXISTS delivery_zones (prefix TEXT PRIMARY KEY, label TEXT NOT NULL, sale_fee INTEGER NOT NULL CHECK(sale_fee>=0), rental_fee INTEGER NOT NULL CHECK(rental_fee>=0), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))')
         execute(c,"CREATE TABLE IF NOT EXISTS commercial_requests (reference TEXT PRIMARY KEY, request_key TEXT UNIQUE NOT NULL, created_at BIGINT NOT NULL, contact_name TEXT NOT NULL, email TEXT NOT NULL, quotation TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('new','contacted','closed')), notice_status TEXT NOT NULL DEFAULT 'pending')")
         execute(c,"CREATE TABLE IF NOT EXISTS commercial_orders (reference TEXT PRIMARY KEY, request_reference TEXT UNIQUE NOT NULL REFERENCES commercial_requests(reference), created_at BIGINT NOT NULL, snapshot TEXT NOT NULL, total BIGINT NOT NULL, status TEXT NOT NULL CHECK(status IN ('confirmed','completed','cancelled')), tax BIGINT NOT NULL, delivery BIGINT NOT NULL)")
+        instant_checkout.init(c,execute)
         execute(c,"CREATE TABLE IF NOT EXISTS manual_payments (reference TEXT PRIMARY KEY, order_reference TEXT NOT NULL REFERENCES commercial_orders(reference), created_at BIGINT NOT NULL, amount BIGINT NOT NULL CHECK(amount>0), method TEXT NOT NULL CHECK(method IN ('cash','etransfer','other')))")
         execute(c,"CREATE TABLE IF NOT EXISTS manual_refunds (reference TEXT PRIMARY KEY, order_reference TEXT NOT NULL REFERENCES commercial_orders(reference), created_at BIGINT NOT NULL, amount BIGINT NOT NULL CHECK(amount>0), method TEXT NOT NULL, reason TEXT NOT NULL)")
         execute(c,"CREATE TABLE IF NOT EXISTS order_notices (reference TEXT PRIMARY KEY, order_reference TEXT NOT NULL REFERENCES commercial_orders(reference), created_at BIGINT NOT NULL, status TEXT NOT NULL)")
@@ -327,6 +330,7 @@ def confirm_commercial_order(c,data):
     execute(c,"UPDATE commercial_requests SET status='closed' WHERE reference=?",(ref,))
     return order
 def prepare_order_notice(c,ref):
+    if instant_checkout.is_reserved(c,execute,ref):raise ValueError('Wait for verified card payment before sending an invoice')
     row=execute(c,'SELECT reference,request_reference,created_at,snapshot,total,status,tax,delivery FROM commercial_orders WHERE reference=?'+(' FOR UPDATE' if DB_URL else ''),(ref,)).fetchone()
     if not row:raise ValueError('Order not found')
     latest=execute(c,'SELECT MAX(created_at) FROM order_notices WHERE order_reference=?',(ref,)).fetchone()[0]
@@ -347,7 +351,7 @@ def link_confirmed_card_orders(c,uid):
     # Only a verified mailbox owner can claim a personally confirmed card order.
     user=execute(c,'SELECT customers.email FROM customers JOIN customer_verified ON customers.id=customer_verified.customer_id WHERE customers.id=?',(uid,)).fetchone()
     if not user:return
-    rows=execute(c,"SELECT o.reference,o.snapshot FROM commercial_orders o JOIN commercial_requests r ON r.reference=o.request_reference LEFT JOIN verified_order_links l ON l.order_reference=o.reference WHERE r.email=? AND o.status='confirmed' AND l.order_reference IS NULL",(user[0],)).fetchall()
+    rows=execute(c,"SELECT o.reference,o.snapshot FROM commercial_orders o JOIN commercial_requests r ON r.reference=o.request_reference LEFT JOIN verified_order_links l ON l.order_reference=o.reference WHERE r.email=? AND o.status='confirmed' AND l.order_reference IS NULL AND NOT EXISTS (SELECT 1 FROM instant_pickups i WHERE i.reference=o.reference AND i.status<>'paid')",(user[0],)).fetchall()
     for ref,snapshot in rows:
         order=json.loads(snapshot)
         if order.get('email')==user[0] and order.get('quotation',{}).get('payment_preference')=='card':
@@ -356,7 +360,7 @@ def customer_order_rows(c,uid,ref=None):
     sql='SELECT o.reference,o.request_reference,o.created_at,o.snapshot,o.total,o.status,o.tax,o.delivery FROM commercial_orders o JOIN verified_order_links l ON l.order_reference=o.reference WHERE l.customer_id=?'
     return execute(c,sql+(' AND o.reference=?' if ref else ' ORDER BY o.created_at DESC LIMIT 100'),(uid,ref) if ref else (uid,)).fetchall()
 def commercial_orders(c):
-    rows=execute(c,'SELECT reference,request_reference,created_at,snapshot,total,status,tax,delivery FROM commercial_orders ORDER BY created_at DESC LIMIT 100').fetchall()
+    rows=execute(c,'SELECT reference,request_reference,created_at,snapshot,total,status,tax,delivery FROM commercial_orders WHERE NOT EXISTS (SELECT 1 FROM instant_pickups i WHERE i.reference=commercial_orders.reference AND i.status<>\'paid\') ORDER BY created_at DESC LIMIT 100').fetchall()
     return [order_details(c,r) for r in rows]
 def order_details(c,r):
     payments=execute(c,'SELECT reference,created_at,amount,method FROM manual_payments WHERE order_reference=? ORDER BY created_at',(r[0],)).fetchall()
@@ -367,7 +371,7 @@ def order_details(c,r):
     notice=execute(c,'SELECT status FROM order_notices WHERE order_reference=? ORDER BY created_at DESC,reference DESC LIMIT 1',(r[0],)).fetchone()
     return {'reference':r[0],'request_reference':r[1],'created_at':r[2],**json.loads(r[3]),'total':r[4],'status':r[5],'tax':r[6],'delivery':r[7],'notice_status':notice[0] if notice else 'not_sent','paid':paid,'received':received,'refunded':refunded,'balance':0 if r[5]=='cancelled' else r[4]-paid,'refunds':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3],'reason':p[4]} for p in refunds],'payments':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3]} for p in payments]}
 def stripe_pending(c,ref):
-    return bool(execute(c,"SELECT session_id FROM stripe_live_sessions WHERE order_reference=? AND status='pending'",(ref,)).fetchone())
+    return instant_checkout.is_reserved(c,execute,ref) or bool(execute(c,"SELECT session_id FROM stripe_live_sessions WHERE order_reference=? AND status='pending'",(ref,)).fetchone())
 def settle_live_session(c,sid):
     row=execute(c,'SELECT order_reference,amount,status FROM stripe_live_sessions WHERE session_id=?',(sid,)).fetchone()
     if not row:return 'unknown'
@@ -380,6 +384,10 @@ def settle_live_session(c,sid):
         import hashlib
         key='stripe-'+hashlib.sha256(sid.encode()).hexdigest()
         execute(c,"INSERT INTO manual_payments VALUES (?,?,?,?,'other') ON CONFLICT(reference) DO NOTHING",(key,ref,int(time.time()),amount))
+    if status=='paid':
+        execute(c,"UPDATE instant_pickups SET status='paid' WHERE reference=? AND status='reserved'",(ref,))
+    elif status=='expired':
+        instant_checkout.release(c,sys.modules[__name__],ref)
     execute(c,'UPDATE stripe_live_sessions SET status=? WHERE session_id=?',(status,sid))
     return status
 def record_manual_payment(c,data):
@@ -405,6 +413,8 @@ def record_manual_refund(c,data):
     if not DB_URL:execute(c,'BEGIN IMMEDIATE')
     row=execute(c,'SELECT status FROM commercial_orders WHERE reference=?'+(' FOR UPDATE' if DB_URL else ''),(ref,)).fetchone()
     if not row or row[0]!='confirmed':raise ValueError('Confirmed order required')
+    if execute(c,"SELECT 1 FROM instant_pickups WHERE reference=? AND status='paid'",(ref,)).fetchone():
+        raise ValueError('Use Stripe for card refunds; contact support to reconcile the website order')
     if stripe_pending(c,ref):raise ValueError('Resolve pending card checkout first')
     prior=execute(c,'SELECT order_reference,amount,method,reason FROM manual_refunds WHERE reference=?',(key,)).fetchone()
     if prior:
@@ -669,10 +679,28 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as c:
                     priced=current_products(c)
                     stock=dict(execute(c,'SELECT product_id,quantity FROM rental_inventory').fetchall())
+                    sale_stock=dict(execute(c,'SELECT product_id,quantity FROM sale_inventory').fetchall())
                     bookings=execute(c,'SELECT reference,product_id,event_date,quantity FROM rental_allocations WHERE event_date>=? ORDER BY event_date LIMIT 200',(date.today().isoformat(),)).fetchall()
                     estimates=execute(c,"SELECT q.id,q.mode,q.total,q.event_date,COALESCE(f.method,'undecided'),f.postal_code FROM test_quotes q LEFT JOIN quote_fulfilment f ON q.id=f.reference ORDER BY q.created_at DESC LIMIT 50").fetchall()
-                return self.send(200,{'inventory':[{'id':p['id'],'name':p['name'],'quantity':stock.get(p['id']),'sale':p['sale'],'rental':p['rental']} for p in priced],'allocations':bookings,'estimates':estimates})
+                return self.send(200,{'inventory':[{'id':p['id'],'name':p['name'],'quantity':stock.get(p['id']),'sale_quantity':sale_stock.get(p['id']),'sale':p['sale'],'rental':p['rental']} for p in priced],'allocations':bookings,'estimates':estimates})
             except Exception: return self.send(503,{'error':'Owner data unavailable'})
+        if path=='/api/instant-pickup/status':
+            sid=parse_qs(urlsplit(self.path).query).get('session',[''])[0]
+            if not re.fullmatch(r'cs_live_[A-Za-z0-9_]{8,200}',sid):
+                return self.send(400,{'error':'Invalid checkout reference'})
+            try:
+                with db() as c:
+                    row=execute(c,'SELECT reference,status FROM instant_pickups WHERE session_id=?',(sid,)).fetchone()
+                if not row:return self.send(404,{'error':'Checkout not found'})
+                return self.send(200,{'status':row[1],**({'reference':row[0]} if row[1]=='paid' else {})})
+            except Exception:return self.send(503,{'error':'Status temporarily unavailable'})
+        if path=='/api/instant-pickup/options':
+            if not instant_checkout.enabled():return self.send(200,{'enabled':False})
+            try:
+                with db() as c:
+                    stock=dict(execute(c,'SELECT product_id,quantity FROM sale_inventory WHERE quantity>0').fetchall())
+                return self.send(200,{'enabled':bool(stock),'stock':stock,'tax_bps':instant_checkout.tax_bps()})
+            except Exception:return self.send(503,{'enabled':False})
         if path=='/api/catalogue':
             try:
                 with db() as c: priced=current_products(c)
@@ -751,6 +779,7 @@ class Handler(BaseHTTPRequestHandler):
                     ref=data.get('reference')
                     if not isinstance(ref,str) or not re.fullmatch(r'ORD-[A-Za-z0-9_-]{16}',ref):raise ValueError('Invalid order')
                     if not customer_order_rows(conn,uid,ref):raise ValueError('Order not found')
+                    if instant_checkout.is_reserved(conn,execute,ref):raise ValueError('Guest checkout already pending')
                     execute(conn,'SELECT reference FROM commercial_orders WHERE reference=?'+(' FOR UPDATE' if DB_URL else ''),(ref,)).fetchone()
                     order=order_details(conn,customer_order_rows(conn,uid,ref)[0])
                     prior=execute(conn,"SELECT session_id,amount FROM stripe_live_sessions WHERE order_reference=? AND status='pending' ORDER BY created_at DESC LIMIT 1",(ref,)).fetchone()
@@ -889,6 +918,50 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200,{'ok':True,'reference':ref})
             except ValueError as e:return self.send(400,{'error':str(e)})
             except Exception:return self.send(503,{'error':'Order operation failed; refresh before retrying'})
+        if path=='/api/owner/sale-stock':
+            if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=1024:raise ValueError()
+                data=json.loads(self.rfile.read(length))
+                if not isinstance(data,dict) or set(data)!={'id','delta'}:raise ValueError()
+                pid,delta=data['id'],data['delta']
+                if not isinstance(pid,str) or pid not in BY_ID or type(delta) is not int or not -999<=delta<=999 or delta==0:raise ValueError()
+                with db() as c:
+                    execute(c,'INSERT INTO sale_inventory VALUES (?,0) ON CONFLICT(product_id) DO NOTHING',(pid,))
+                    row=execute(c,'UPDATE sale_inventory SET quantity=quantity+? WHERE product_id=? AND quantity+? BETWEEN 0 AND 999 RETURNING quantity',(delta,pid,delta)).fetchone()
+                    if not row:raise ValueError()
+                return self.send(200,{'quantity':row[0]})
+            except (ValueError,TypeError):return self.send(400,{'error':'Invalid adjustment or not enough unreserved stock'})
+            except Exception:return self.send(503,{'error':'Stock update unavailable; reload before trying again'})
+        if path=='/api/instant-pickup/start':
+            if not instant_checkout.enabled():return self.send(503,{'error':'Instant checkout is not available'})
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            with MUTEX:
+                now=time.monotonic()
+                for key in list(RATE):
+                    RATE[key]=[t for t in RATE[key] if now-t<60]
+                    if not RATE[key]:del RATE[key]
+                key='instant:'+self.client_address[0]
+                if len(RATE[key])>=3 or len(RATE['instant-global'])>=12:return self.send(429,{'error':'Please try again in a minute'})
+                RATE[key].append(now);RATE['instant-global'].append(now)
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=10000:raise ValueError('Invalid checkout request.')
+                data=json.loads(self.rfile.read(length))
+                if not isinstance(data,dict):raise ValueError('Invalid checkout request.')
+                app=sys.modules[__name__]
+                with db() as c:
+                    ref=instant_checkout.reserve(c,app,data,int(time.time()))
+                with db() as c:
+                    url=instant_checkout.open_session(c,app,ref,int(time.time()))
+                if not url:return self.send(409,{'error':'This checkout closed. Check your payment status before starting another.'})
+                return self.send(200,{'url':url})
+            except ValueError as e:return self.send(400,{'error':str(e)})
+            except Exception:return self.send(503,{'error':'Card checkout is temporarily unavailable. No checkout link was issued; retry this form.'})
         if path in ('/api/order-request','/api/quote-request','/api/owner/request-status'):
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
             if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
@@ -1102,6 +1175,13 @@ if __name__=='__main__':
         except Exception as exc:print('Stripe live readiness: '+type(exc).__name__,flush=True)
     print('Card checkout configuration: public_accounts='+str(os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')=='1')+'; email_configured='+str(accounts.email_configured())+'; live_switch='+str(os.environ.get('STRIPE_LIVE_ENABLED')=='1')+'; live_key_configured='+str(stripe_live.enabled())+'; webhook_secret_configured='+str(os.environ.get('STRIPE_LIVE_WEBHOOK_SECRET','').startswith('whsec_')),flush=True)
     Thread(target=stripe_live_readiness,daemon=True).start()
+    def reconcile_pickups():
+        while True:
+            try:instant_checkout.reconcile(sys.modules[__name__])
+            except Exception:print('Instant checkout reconciliation unavailable.',flush=True)
+            time.sleep(90)
+    Thread(target=reconcile_pickups,daemon=True).start()
+
     def pilot_recovery_check():
         # One explicitly requested recovery attempt per configured nonce, without logging email or tokens.
         nonce=os.environ.get('PILOT_RECOVERY_REQUEST','')
