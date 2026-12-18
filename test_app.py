@@ -652,9 +652,31 @@ class InstantPickupTests(unittest.TestCase):
         self.data['expected_total']=1
         with self.assertRaisesRegex(ValueError,'total changed'):self.reserve()
         self.data['quotation']['items'][0]['colour']='002'
-        with self.assertRaisesRegex(ValueError,'standard white'):self.reserve()
+        with self.app.db() as c:
+            q=self.app.quote(self.data['quotation'],self.app.current_products(c))
+            self.data['expected_total']=self.instant.final_price(q,1300,True)[1]
+        with self.assertRaisesRegex(ValueError,'no longer available'):self.reserve()
         self.data['quotation'].update(fulfilment='delivery',postal_code='M6R1A1')
         with self.assertRaisesRegex(ValueError,'only available for pickup'):self.reserve()
+        self.assertEqual(self.count(),1)
+
+    def test_made_to_order_mixed_stock_and_production(self):
+        with self.app.db() as c:
+            self.app.execute(c,"INSERT INTO made_to_order VALUES (?,1)",('CS-S',))
+            self.data['quotation']['items'][0]['qty']=4
+            q=self.app.quote(self.data['quotation'],self.app.current_products(c))
+            self.data['expected_total']=self.instant.final_price(q,1300,True)[1]
+        self.data['expected_production_days']=[5,7]
+        with self.assertRaisesRegex(ValueError,'production time changed'):self.reserve()
+        self.assertEqual(self.count(),1)
+        self.data['expected_production_days']=[7,10]
+        ref=self.reserve()
+        self.assertEqual(self.count(),0)
+        with self.app.db() as c:
+            order=self.app.order_details(c,self.app.execute(c,'SELECT reference,request_reference,created_at,snapshot,total,status,tax,delivery FROM commercial_orders WHERE reference=?',(ref,)).fetchone())
+            self.assertEqual(order['quotation']['made_to_order_quantity'],3)
+            self.assertEqual(order['quotation']['production_business_days'],[7,10])
+            self.instant.release(c,self.app,ref)
         self.assertEqual(self.count(),1)
 
     def test_stripe_paid_only_once(self):
