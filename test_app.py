@@ -612,6 +612,8 @@ class InstantPickupTests(unittest.TestCase):
         self.instant = app.instant_checkout
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        guard=patch.object(app,'DB_URL','')
+        guard.start(); self.addCleanup(guard.stop)
         p=patch.object(app,'SQLITE_PATH',self.temp.name+'/fixture.sqlite3')
         p.start(); self.addCleanup(p.stop)
         e=patch.dict(os.environ,{'INSTANT_PICKUP_TAX_BPS':'1300'})
