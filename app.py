@@ -385,7 +385,8 @@ def settle_live_session(c,sid):
         key='stripe-'+hashlib.sha256(sid.encode()).hexdigest()
         execute(c,"INSERT INTO manual_payments VALUES (?,?,?,?,'other') ON CONFLICT(reference) DO NOTHING",(key,ref,int(time.time()),amount))
     if status=='paid':
-        execute(c,"UPDATE instant_pickups SET status='paid' WHERE reference=? AND status='reserved'",(ref,))
+        changed=execute(c,"UPDATE instant_pickups SET status='paid' WHERE reference=? AND status='reserved' RETURNING reference",(ref,)).fetchone()
+        if changed:execute(c,"INSERT INTO instant_notifications VALUES (?,'pending','pending') ON CONFLICT(reference) DO NOTHING",(ref,))
     elif status=='expired':
         instant_checkout.release(c,sys.modules[__name__],ref)
     execute(c,'UPDATE stripe_live_sessions SET status=? WHERE session_id=?',(status,sid))
@@ -680,9 +681,10 @@ class Handler(BaseHTTPRequestHandler):
                     priced=current_products(c)
                     stock=dict(execute(c,'SELECT product_id,quantity FROM rental_inventory').fetchall())
                     sale_stock=dict(execute(c,'SELECT product_id,quantity FROM sale_inventory').fetchall())
+                    made_to_order=dict(execute(c,'SELECT product_id,enabled FROM made_to_order').fetchall())
                     bookings=execute(c,'SELECT reference,product_id,event_date,quantity FROM rental_allocations WHERE event_date>=? ORDER BY event_date LIMIT 200',(date.today().isoformat(),)).fetchall()
                     estimates=execute(c,"SELECT q.id,q.mode,q.total,q.event_date,COALESCE(f.method,'undecided'),f.postal_code FROM test_quotes q LEFT JOIN quote_fulfilment f ON q.id=f.reference ORDER BY q.created_at DESC LIMIT 50").fetchall()
-                return self.send(200,{'inventory':[{'id':p['id'],'name':p['name'],'quantity':stock.get(p['id']),'sale_quantity':sale_stock.get(p['id']),'sale':p['sale'],'rental':p['rental']} for p in priced],'allocations':bookings,'estimates':estimates})
+                return self.send(200,{'inventory':[{'id':p['id'],'name':p['name'],'quantity':stock.get(p['id']),'sale_quantity':sale_stock.get(p['id']),'made_to_order':bool(made_to_order.get(p['id'],0)),'sale':p['sale'],'rental':p['rental']} for p in priced],'allocations':bookings,'estimates':estimates})
             except Exception: return self.send(503,{'error':'Owner data unavailable'})
         if path=='/api/instant-pickup/status':
             sid=parse_qs(urlsplit(self.path).query).get('session',[''])[0]
@@ -691,6 +693,10 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with db() as c:
                     row=execute(c,'SELECT reference,status FROM instant_pickups WHERE session_id=?',(sid,)).fetchone()
+                    if row and row[1]=='reserved':
+                        if not DB_URL:execute(c,'BEGIN IMMEDIATE')
+                        settle_live_session(c,sid)
+                        row=execute(c,'SELECT reference,status FROM instant_pickups WHERE session_id=?',(sid,)).fetchone()
                 if not row:return self.send(404,{'error':'Checkout not found'})
                 return self.send(200,{'status':row[1],**({'reference':row[0]} if row[1]=='paid' else {})})
             except Exception:return self.send(503,{'error':'Status temporarily unavailable'})
@@ -699,7 +705,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with db() as c:
                     stock=dict(execute(c,'SELECT product_id,quantity FROM sale_inventory WHERE quantity>0').fetchall())
-                return self.send(200,{'enabled':bool(stock),'stock':stock,'tax_bps':instant_checkout.tax_bps()})
+                    made=[r[0] for r in execute(c,'SELECT product_id FROM made_to_order WHERE enabled=1').fetchall()]
+                return self.send(200,{'enabled':bool(stock or made),'stock':stock,'made_to_order':made,'terms':instant_checkout.terms(),'tax_bps':instant_checkout.tax_bps()})
             except Exception:return self.send(503,{'enabled':False})
         if path=='/api/catalogue':
             try:
@@ -918,6 +925,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200,{'ok':True,'reference':ref})
             except ValueError as e:return self.send(400,{'error':str(e)})
             except Exception:return self.send(503,{'error':'Order operation failed; refresh before retrying'})
+        if path=='/api/owner/made-to-order':
+            if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=1024:raise ValueError()
+                data=json.loads(self.rfile.read(length))
+                if not isinstance(data,dict) or set(data)!={'id','enabled'} or data['id'] not in BY_ID or type(data['enabled']) is not bool:raise ValueError()
+                with db() as c:
+                    execute(c,'INSERT INTO made_to_order VALUES (?,?) ON CONFLICT(product_id) DO UPDATE SET enabled=excluded.enabled',(data['id'],int(data['enabled'])))
+                return self.send(200,{'ok':True})
+            except (ValueError,TypeError):return self.send(400,{'error':'Invalid production option'})
+            except Exception:return self.send(503,{'error':'Unable to save production option'})
         if path=='/api/owner/sale-stock':
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
@@ -956,6 +977,8 @@ class Handler(BaseHTTPRequestHandler):
                 app=sys.modules[__name__]
                 with db() as c:
                     ref=instant_checkout.reserve(c,app,data,int(time.time()))
+                with db() as c:
+                    instant_checkout.mark_session_attempt(c,app,ref,int(time.time()))
                 with db() as c:
                     url=instant_checkout.open_session(c,app,ref,int(time.time()))
                 if not url:return self.send(409,{'error':'This checkout closed. Check your payment status before starting another.'})
@@ -1177,7 +1200,9 @@ if __name__=='__main__':
     Thread(target=stripe_live_readiness,daemon=True).start()
     def reconcile_pickups():
         while True:
-            try:instant_checkout.reconcile(sys.modules[__name__])
+            try:
+                instant_checkout.reconcile(sys.modules[__name__])
+                instant_checkout.deliver_paid_notices(sys.modules[__name__])
             except Exception:print('Instant checkout reconciliation unavailable.',flush=True)
             time.sleep(90)
     Thread(target=reconcile_pickups,daemon=True).start()
