@@ -1100,6 +1100,7 @@ if __name__=='__main__':
             print('Stripe live readiness: authenticated; charges_enabled='+str(account.get('charges_enabled') is True)+'; payouts_enabled='+str(account.get('payouts_enabled') is True)+'; details_submitted='+str(account.get('details_submitted') is True),flush=True)
         except HTTPError as exc:print('Stripe live readiness: HTTP '+str(exc.code),flush=True)
         except Exception as exc:print('Stripe live readiness: '+type(exc).__name__,flush=True)
+    print('Card checkout configuration: public_accounts='+str(os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')=='1')+'; email_configured='+str(accounts.email_configured())+'; live_switch='+str(os.environ.get('STRIPE_LIVE_ENABLED')=='1')+'; live_key_configured='+str(stripe_live.enabled())+'; webhook_secret_configured='+str(os.environ.get('STRIPE_LIVE_WEBHOOK_SECRET','').startswith('whsec_')),flush=True)
     Thread(target=stripe_live_readiness,daemon=True).start()
     def pilot_recovery_check():
         # One explicitly requested recovery attempt per configured nonce, without logging email or tokens.
