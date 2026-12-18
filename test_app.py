@@ -688,3 +688,14 @@ class InstantPickupTests(unittest.TestCase):
         import os
         with patch.dict(os.environ,{'INSTANT_PICKUP_ENABLED':'1','INSTANT_PICKUP_TAX_BPS':''}), patch('stripe_live.launch_enabled',return_value=True):
             self.assertFalse(self.instant.enabled())
+
+
+class ProductionTimeTests(unittest.TestCase):
+    def test_confirmed_made_to_order_timeline(self):
+        from instant_checkout import production_business_days
+        for quantity, expected in [(1,(5,7)),(2,(5,7)),(3,(7,10)),(4,(7,10)),(5,(9,13)),(6,(9,13)),(10,(13,19)),(100,(103,154))]:
+            with self.subTest(quantity=quantity):
+                self.assertEqual(production_business_days(quantity),expected)
+        for invalid in (0,-1,1.5,True):
+            with self.assertRaises(ValueError):
+                production_business_days(invalid)
