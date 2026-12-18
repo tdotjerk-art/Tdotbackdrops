@@ -20,11 +20,18 @@ def amount(order):
     cents=min(order['balance'],max(0,target-order['paid']))
     if cents<50 or cents>99999999:raise ValueError('No eligible deposit or purchase balance')
     return cents
-def create(order,origin,idempotency=None):
+def create(order,origin,idempotency=None,instant_expiry=None):
     if not launch_enabled():raise ValueError('Live checkout not enabled')
     cents=amount(order)
     ref=order['reference']
-    d=api('checkout/sessions',{'mode':'payment','payment_method_types[0]':'card','line_items[0][price_data][currency]':'cad','line_items[0][price_data][product_data][name]':'T Dot Backdrops '+('rental payment' if order['quotation']['mode']=='rental' else 'purchase'),'line_items[0][price_data][unit_amount]':cents,'line_items[0][quantity]':1,'customer_email':order['email'],'client_reference_id':ref,'metadata[order_reference]':ref,'success_url':origin+'/account?stripe_live_session={CHECKOUT_SESSION_ID}','cancel_url':origin+'/account?stripe_live_cancel=1'},idempotency=idempotency)
+    params={'mode':'payment','payment_method_types[0]':'card','line_items[0][price_data][currency]':'cad','line_items[0][price_data][product_data][name]':'T Dot Backdrops '+('rental payment' if order['quotation']['mode']=='rental' else 'purchase'),'line_items[0][price_data][unit_amount]':cents,'line_items[0][quantity]':1,'customer_email':order['email'],'client_reference_id':ref,'metadata[order_reference]':ref,'success_url':origin+'/account?stripe_live_session={CHECKOUT_SESSION_ID}','cancel_url':origin+'/account?stripe_live_cancel=1'}
+    if instant_expiry is not None:
+        params['expires_at']=instant_expiry
+        params['payment_intent_data[receipt_email]']=order['email']
+        params['adaptive_pricing[enabled]']='false'
+        params['success_url']=origin+'/?pickup_payment={CHECKOUT_SESSION_ID}#cart'
+        params['cancel_url']=origin+'/?pickup_unpaid=1#cart'
+    d=api('checkout/sessions',params,idempotency=idempotency)
     url=d.get('url','');sid=d.get('id','')
     if d.get('livemode') is not True or urlsplit(url).scheme!='https' or urlsplit(url).hostname!='checkout.stripe.com' or not re.fullmatch(r'cs_live_[A-Za-z0-9_]+',sid):raise ValueError('Invalid live session')
     return sid,url,cents
