@@ -195,3 +195,8 @@ header nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-e
 .auto-design-status{font-weight:750;color:#21483f!important}
 .auto-design-status:empty{display:none}
 @media(max-width:480px){.auto-design-actions{grid-template-columns:1fr}}
+
+/* Keep the native checkout checkbox and its label aligned even at narrow widths. */
+.storefront #commercial-form .consent-label{display:grid;grid-template-columns:22px minmax(0,1fr);align-items:start;gap:10px}
+.storefront #commercial-form .consent-label input[type=checkbox]{box-sizing:border-box;width:22px;min-width:22px;max-width:22px;height:22px;min-height:22px;padding:0;margin:2px 0 0;justify-self:start;accent-color:#21483f}
+.storefront #commercial-form .consent-label span{min-width:0;overflow-wrap:anywhere}

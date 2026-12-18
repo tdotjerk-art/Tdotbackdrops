@@ -423,6 +423,42 @@ class RefundTests(unittest.TestCase):
                 self.assertEqual(app.available_inventory(c,'2099-01-01')['BP02-L'],1)
 
 class CheckoutNoticeTests(unittest.TestCase):
+    def test_card_preference_requires_public_checkout(self):
+        import app,tempfile,os
+        with tempfile.TemporaryDirectory() as folder,patch('app.DB_URL',''),patch('app.SQLITE_PATH',os.path.join(folder,'test.sqlite')):
+            app.init()
+            data={'name':'Checkout Tester','email':'checkout@example.com','consent':True,'request_key':'checkout-card-preference-test','payment_preference':'card','quotation':{'mode':'sale','items':[{'id':'BP02-L','qty':1,'colour':'002'}]}}
+            with patch.dict(os.environ,{'CUSTOMER_ACCOUNTS_ENABLED':'pilot'}),patch('app.accounts_enabled',return_value=True),patch('app.stripe_live.launch_enabled',return_value=True),app.db() as c:
+                with self.assertRaisesRegex(ValueError,'not available'):app.commercial_request(c,data)
+            with patch.dict(os.environ,{'CUSTOMER_ACCOUNTS_ENABLED':'1'}),patch('app.accounts_enabled',return_value=True),patch('app.stripe_live.launch_enabled',return_value=True),patch('app.stripe_live.create') as create,app.db() as c:
+                result=app.commercial_request(c,data)
+                self.assertEqual(result['quotation']['payment_preference'],'card')
+                self.assertEqual(result['status'],'new')
+                self.assertEqual(app.commercial_orders(c),[])
+                create.assert_not_called()
+
+    def test_confirmed_card_order_links_only_matching_verified_email(self):
+        import app,tempfile,os
+        with tempfile.TemporaryDirectory() as folder,patch('app.DB_URL',''),patch('app.SQLITE_PATH',os.path.join(folder,'test.sqlite')):
+            app.init()
+            data={'name':'Customer','email':'match@example.com','consent':True,'request_key':'checkout-card-link-test-123','payment_preference':'card','quotation':{'mode':'sale','items':[{'id':'BP02-L','qty':1}]}}
+            with patch('app.storefront_card_available',return_value=True),app.db() as c:
+                result=app.commercial_request(c,data)
+                app.execute(c,'INSERT INTO customers VALUES (?,?,?,?)',('match','match@example.com','unused',0))
+                app.execute(c,'INSERT INTO customers VALUES (?,?,?,?)',('other','other@example.com','unused',0))
+                app.execute(c,'INSERT INTO customer_verified VALUES (?)',('other',))
+            with app.db() as c:
+                ref=app.confirm_commercial_order(c,{'reference':result['reference'],'delivery':0,'tax':0,'agreed':True})
+                app.link_confirmed_card_orders(c,'other')
+                app.link_confirmed_card_orders(c,'match')
+                self.assertEqual(app.customer_order_rows(c,'match'),[])
+                self.assertEqual(app.customer_order_rows(c,'other'),[])
+                app.execute(c,'INSERT INTO customer_verified VALUES (?)',('match',))
+                app.link_confirmed_card_orders(c,'match')
+                app.link_confirmed_card_orders(c,'match')
+                self.assertEqual(len(app.customer_order_rows(c,'match',ref)),1)
+                self.assertEqual(app.customer_order_rows(c,'other',ref),[])
+
     def test_checkout_notice_and_customer_isolation(self):
         import app,tempfile,os
         with tempfile.TemporaryDirectory() as folder,patch('app.DB_URL',''),patch('app.SQLITE_PATH',os.path.join(folder,'test.sqlite')):
@@ -566,3 +602,4 @@ class StripeLiveGateTests(unittest.TestCase):
     def test_live_rejects_sandbox(self):
         import stripe_live as s
         with self.assertRaises(ValueError):s.verify('cs_test_example','ORD-example',9000)
+

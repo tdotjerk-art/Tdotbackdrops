@@ -291,7 +291,7 @@ def commercial_request(c,data):
     if pickup and q['mode']=='rental' and pickup['date']>q['event_date']:raise ValueError('Pickup cannot follow event date')
     q['pickup_preference']=pickup
     preference=data.get('payment_preference','undecided')
-    if preference not in ('cash','etransfer','undecided'):raise ValueError('Invalid payment preference')
+    if preference not in ('cash','etransfer','undecided') and not (preference=='card' and storefront_card_available()):raise ValueError('Payment preference not available')
     q['payment_preference']=preference
     ref='REQ-'+secrets.token_urlsafe(15)
     row=execute(c,"INSERT INTO commercial_requests(reference,request_key,created_at,contact_name,email,quotation,status) VALUES (?,?,?,?,?,?,'new') ON CONFLICT(request_key) DO NOTHING RETURNING reference",(ref,key,int(time.time()),name.strip(),email,json.dumps(q))).fetchone()
@@ -343,6 +343,15 @@ def deliver_order_notice(notice,order):
         with db() as c:execute(c,'UPDATE order_notices SET status=? WHERE reference=?',(status,notice))
     except Exception:return 'unknown'
     return status
+def link_confirmed_card_orders(c,uid):
+    # Only a verified mailbox owner can claim a personally confirmed card order.
+    user=execute(c,'SELECT customers.email FROM customers JOIN customer_verified ON customers.id=customer_verified.customer_id WHERE customers.id=?',(uid,)).fetchone()
+    if not user:return
+    rows=execute(c,"SELECT o.reference,o.snapshot FROM commercial_orders o JOIN commercial_requests r ON r.reference=o.request_reference LEFT JOIN verified_order_links l ON l.order_reference=o.reference WHERE r.email=? AND o.status='confirmed' AND l.order_reference IS NULL",(user[0],)).fetchall()
+    for ref,snapshot in rows:
+        order=json.loads(snapshot)
+        if order.get('email')==user[0] and order.get('quotation',{}).get('payment_preference')=='card':
+            execute(c,'INSERT INTO verified_order_links VALUES (?,?) ON CONFLICT(order_reference) DO NOTHING',(ref,uid))
 def customer_order_rows(c,uid,ref=None):
     sql='SELECT o.reference,o.request_reference,o.created_at,o.snapshot,o.total,o.status,o.tax,o.delivery FROM commercial_orders o JOIN verified_order_links l ON l.order_reference=o.reference WHERE l.customer_id=?'
     return execute(c,sql+(' AND o.reference=?' if ref else ' ORDER BY o.created_at DESC LIMIT 100'),(uid,ref) if ref else (uid,)).fetchall()
@@ -433,6 +442,8 @@ def update_inventory(c,pid,qty):
 
 RATE=defaultdict(list); MUTEX=Lock()
 AUTH_RATE=defaultdict(list); AUTH_WORK=BoundedSemaphore(2)
+def storefront_card_available():
+    return os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')=='1' and accounts_enabled() and stripe_live.launch_enabled()
 def accounts_enabled(): return os.environ.get('CUSTOMER_ACCOUNTS_ENABLED') in ('1','pilot') and accounts.email_configured()
 def pilot_email_allowed(email):
     return os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')!='pilot' or accounts.normalize_email(email) in {accounts.normalize_email(os.environ['BREVO_SENDER_EMAIL']),os.environ.get('PILOT_CUSTOMER_EMAIL','').strip().lower()}
@@ -608,6 +619,7 @@ class Handler(BaseHTTPRequestHandler):
                     if path.endswith('order-invoice'):
                         ref=parse_qs(urlsplit(self.path).query).get('reference',[''])[0]
                         if not re.fullmatch(r'ORD-[A-Za-z0-9_-]{16}',ref):return self.send(404,{'error':'Order not found'})
+                    if storefront_card_available():link_confirmed_card_orders(c,uid)
                     rows=customer_order_rows(c,uid,ref)
                     orders=[order_details(c,r) for r in rows]
                 if ref:
@@ -664,7 +676,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/catalogue':
             try:
                 with db() as c: priced=current_products(c)
-                return self.send(200,{'products':priced,'colours':COLOURS,'currency':'CAD','test_only':True,'payments_enabled':False})
+                return self.send(200,{'products':priced,'colours':COLOURS,'currency':'CAD','test_only':True,'payments_enabled':False,'card_after_confirmation':storefront_card_available()})
             except Exception: return self.send(503,{'error':'Catalogue unavailable'})
         if path=='/api/availability':
             try:
