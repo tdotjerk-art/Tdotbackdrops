@@ -603,3 +603,88 @@ class StripeLiveGateTests(unittest.TestCase):
         import stripe_live as s
         with self.assertRaises(ValueError):s.verify('cs_test_example','ORD-example',9000)
 
+
+
+class InstantPickupTests(unittest.TestCase):
+    def setUp(self):
+        import app, os, tempfile
+        self.app = app
+        self.instant = app.instant_checkout
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        p=patch.object(app,'SQLITE_PATH',self.temp.name+'/fixture.sqlite3')
+        p.start(); self.addCleanup(p.stop)
+        e=patch.dict(os.environ,{'INSTANT_PICKUP_TAX_BPS':'1300'})
+        e.start(); self.addCleanup(e.stop)
+        app.init()
+        with app.db() as c:
+            app.execute(c,'INSERT INTO sale_inventory VALUES (?,?)',('CS-S',1))
+        self.data={'name':'A Buyer','email':'buyer@example.com','consent':True,'payment_preference':'undecided',
+                   'request_key':'724cdcd1-9206-489a-a105-589d3be97803','expected_total':13559,
+                   'quotation':{'mode':'sale','fulfilment':'pickup','items':[{'id':'CS-S','qty':1}]}}
+
+    def reserve(self):
+        with self.app.db() as c:
+            return self.instant.reserve(c,self.app,self.data,100)
+
+    def count(self):
+        with self.app.db() as c:
+            return self.app.execute(c,'SELECT quantity FROM sale_inventory WHERE product_id=?',('CS-S',)).fetchone()[0]
+
+    def open_session(self,ref):
+        with self.app.db() as c, patch('stripe_live.create',return_value=('cs_live_fixture_used_in_tests','https://checkout.stripe.com/demo',13559)) as create:
+            url=self.instant.open_session(c,self.app,ref,110)
+            self.assertEqual(create.call_args.kwargs['instant_expiry'],2260)
+            self.assertEqual(create.call_args.args[0]['total'],13559)
+            return url
+
+    def test_reserve_exact_total_and_idempotency(self):
+        ref=self.reserve()
+        self.assertEqual(self.reserve(),ref)
+        self.assertEqual(self.count(),0)
+        self.data['request_key']='2e5eb415-919d-4f20-9776-ab2f1579b534'
+        with self.assertRaisesRegex(ValueError,'no longer available'):
+            self.reserve()
+        with self.app.db() as c:
+            self.assertEqual(self.app.commercial_orders(c),[])
+
+    def test_rejects_mismatched_total_custom_colour_and_delivery(self):
+        self.data['expected_total']=1
+        with self.assertRaisesRegex(ValueError,'total changed'):self.reserve()
+        self.data['quotation']['items'][0]['colour']='002'
+        with self.assertRaisesRegex(ValueError,'standard white'):self.reserve()
+        self.data['quotation'].update(fulfilment='delivery',postal_code='M6R1A1')
+        with self.assertRaisesRegex(ValueError,'only available for pickup'):self.reserve()
+        self.assertEqual(self.count(),1)
+
+    def test_stripe_paid_only_once(self):
+        ref=self.reserve()
+        self.assertEqual(self.open_session(ref),'https://checkout.stripe.com/demo')
+        with self.app.db() as c, patch('stripe_live.verify',return_value='paid') as verify:
+            self.assertEqual(self.app.settle_live_session(c,'cs_live_fixture_used_in_tests'),'paid')
+            self.assertEqual(self.app.settle_live_session(c,'cs_live_fixture_used_in_tests'),'paid')
+            verify.assert_called_once()
+            orders=self.app.commercial_orders(c)
+            self.assertEqual([(o['reference'],o['paid'],o['balance']) for o in orders],[(ref,13559,0)])
+        self.assertEqual(self.count(),0)
+
+    def test_stripe_expired_releases_stock_once(self):
+        ref=self.reserve()
+        self.open_session(ref)
+        with self.app.db() as c, patch('stripe_live.verify',return_value='expired'):
+            self.assertEqual(self.app.settle_live_session(c,'cs_live_fixture_used_in_tests'),'expired')
+            self.assertEqual(self.app.settle_live_session(c,'cs_live_fixture_used_in_tests'),'expired')
+            self.assertEqual(self.app.commercial_orders(c),[])
+        self.assertEqual(self.count(),1)
+
+    def test_never_issued_session_releases_without_provider(self):
+        ref=self.reserve()
+        with self.app.db() as c, patch('stripe_live.create') as stripe:
+            self.assertIsNone(self.instant.open_session(c,self.app,ref,1000))
+            stripe.assert_not_called()
+        self.assertEqual(self.count(),1)
+
+    def test_gate_has_no_implicit_tax_rate(self):
+        import os
+        with patch.dict(os.environ,{'INSTANT_PICKUP_ENABLED':'1','INSTANT_PICKUP_TAX_BPS':''}), patch('stripe_live.launch_enabled',return_value=True):
+            self.assertFalse(self.instant.enabled())
