@@ -619,6 +619,7 @@ class InstantPickupTests(unittest.TestCase):
         app.init()
         with app.db() as c:
             app.execute(c,'INSERT INTO sale_inventory VALUES (?,?)',('CS-S',1))
+            app.execute(c,'UPDATE made_to_order SET enabled=0 WHERE product_id=?',('CS-S',))
         self.data={'name':'A Buyer','email':'buyer@example.com','consent':True,'payment_preference':'undecided',
                    'request_key':'724cdcd1-9206-489a-a105-589d3be97803','expected_total':13559,
                    'quotation':{'mode':'sale','fulfilment':'pickup','items':[{'id':'CS-S','qty':1}]}}
@@ -662,7 +663,7 @@ class InstantPickupTests(unittest.TestCase):
 
     def test_made_to_order_mixed_stock_and_production(self):
         with self.app.db() as c:
-            self.app.execute(c,"INSERT INTO made_to_order VALUES (?,1)",('CS-S',))
+            self.app.execute(c,"UPDATE made_to_order SET enabled=1 WHERE product_id=?",('CS-S',))
             self.data['quotation']['items'][0]['qty']=4
             q=self.app.quote(self.data['quotation'],self.app.current_products(c))
             self.data['expected_total']=self.instant.final_price(q,1300,True)[1]
