@@ -20,6 +20,19 @@
   form.addEventListener('input',invalidate);
   $('cq-kind').addEventListener('change',fields);
   fields();
+  const extraBox=document.createElement('div');extraBox.hidden=true;
+  const extraLabel=document.createElement('label');extraLabel.textContent='Optional additional material';
+  const extraSelect=document.createElement('select');extraSelect.id='cq-extra-id';extraLabel.append(extraSelect);
+  const extraQtyLabel=document.createElement('label');extraQtyLabel.textContent='Total additional units (for the whole estimate)';
+  const extraQty=document.createElement('input');extraQty.type='number';extraQty.min='1';extraQty.max='1000';extraQty.step='1';extraQty.value='1';extraQtyLabel.append(extraQty);extraQtyLabel.hidden=true;extraQty.disabled=true;
+  extraBox.append(extraLabel,extraQtyLabel);$('cq-submit').before(extraBox);
+  extraSelect.addEventListener('change',()=>{extraQtyLabel.hidden=!extraSelect.value;extraQty.disabled=!extraSelect.value;extraQty.required=!!extraSelect.value;invalidate();});
+  fetch('/api/custom-design/materials').then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{
+    const empty=document.createElement('option');empty.value='';empty.textContent='None';extraSelect.append(empty);
+    for(const m of d.materials){const o=document.createElement('option');o.value=m.id;o.textContent=m.name+' · per '+m.unit;extraSelect.append(o);}
+    extraBox.hidden=!d.materials.length;
+  }).catch(()=>{extraBox.hidden=true;});
+
   $('cq-file').addEventListener('change',async()=>{
     const id=++generation; invalidate();
     $('cq-preview').hidden=true; 
@@ -42,13 +55,13 @@
   form.addEventListener('submit',async e=>{
     e.preventDefault();invalidate();if(!form.reportValidity())return;
     const revision=estimateRevision;
-    const payload={kind:field('cq-kind'),width:num('cq-width'),height:num('cq-height'),depth:num('cq-depth'),sections:num('cq-sections'),quantity:num('cq-qty'),complexity:field('cq-complexity')};
+    const payload={kind:field('cq-kind'),width:num('cq-width'),height:num('cq-height'),depth:num('cq-depth'),sections:num('cq-sections'),quantity:num('cq-qty'),complexity:field('cq-complexity'),extra_id:extraSelect.value,extra_quantity:extraSelect.value?Number(extraQty.value):0};
     $('cq-submit').disabled=true;status('cq-status','Calculating…');
     try{
       const out=await post('/api/custom-design/estimate',payload);
       if(revision!==estimateRevision){status('cq-status','Details changed. Calculate again.');return;}
       const body=$('cq-rows');body.replaceChildren();
-      out.rows.forEach(r=>{const tr=document.createElement('tr');[r.name,r.quantity+' '+r.unit,money(r.unit_cents),money(r.total_cents)].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.append(td);});body.append(tr);});
+      out.rows.forEach(r=>{const tr=document.createElement('tr');[r.name,r.quantity+' '+r.unit,money(r.unit_cents),money(r.total_cents)].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;td.dataset.label=['Material','Quantity','Unit price','Amount'][i];tr.append(td);});body.append(tr);});
       const totals=$('cq-totals');totals.replaceChildren();
       [['Materials',money(out.material_cents)],['Fabrication & finishing ('+out.labor_hours+' hr × '+money(out.labor_rate_cents)+')',money(out.labor_cents)],['Estimated total before HST',money(out.total_cents)]].forEach(([k,v])=>{const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=v;totals.append(dt,dd);});
       estimateText=['T Dot Backdrops – provisional custom design estimate',payload.kind+' | '+payload.width+' × '+payload.height+' inches'+(['bar','plinth','cubby'].includes(payload.kind)?' × '+payload.depth+' inches':''),'Quantity: '+payload.quantity,...out.rows.map(r=>r.name+' – '+r.quantity+' × '+money(r.unit_cents)+' = '+money(r.total_cents)),'Materials: '+money(out.material_cents),'Fabrication and finishing: '+money(out.labor_cents),'Estimated total before HST: '+money(out.total_cents),'Subject to final review; photo attached separately.'].join('\n');

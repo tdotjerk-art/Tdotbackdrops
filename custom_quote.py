@@ -1,10 +1,11 @@
-"""Custom design estimates: local preview and fixed CAD rate card."""
+"""Custom design estimates: local preview and owner-managed CAD rate card."""
 import math
+import secrets
 
-# Provisional retail estimate inputs. Owner must approve or replace these before launch.
+# Initial Canadian estimate rates; saved owner edits take precedence.
 RATES = {
-    "ply_half": ("1/2-inch premium plywood, 4 x 8 ft", "sheet", 6000),
-    "ply_threequarter": ("3/4-inch premium plywood, 4 x 8 ft", "sheet", 9000),
+    "ply_half": ("1/2-inch premium sanded aspen plywood, 4 x 8 ft", "sheet", 7298),
+    "ply_threequarter": ("3/4-inch premium sanded aspen plywood, 4 x 8 ft", "sheet", 8698),
     "frame": ("Framing lumber, 8 ft", "piece", 650),
     "bend": ("Flexible facing material, 4 x 8 ft", "sheet", 6000),
     "hardware": ("Fasteners, glue and hardware", "allowance", 2500),
@@ -13,7 +14,51 @@ RATES = {
 }
 CATEGORIES = ("arch", "panel", "plinth", "bar", "cubby")
 LEVELS = ("simple", "detailed")
-def make_estimate(data):
+def init(c, execute):
+    execute(c, """CREATE TABLE IF NOT EXISTS custom_design_rates (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, unit TEXT NOT NULL,
+        unit_cents INTEGER NOT NULL CHECK(unit_cents BETWEEN 1 AND 1000000),
+        is_extra INTEGER NOT NULL CHECK(is_extra IN (0,1)))""")
+    for key, (name, unit, cents) in RATES.items():
+        execute(c, "INSERT INTO custom_design_rates VALUES (?,?,?,?,0) ON CONFLICT(id) DO NOTHING",
+                (key, name, unit, cents))
+
+def list_rates(c, execute):
+    rows = execute(c, "SELECT id,name,unit,unit_cents,is_extra FROM custom_design_rates ORDER BY is_extra,id").fetchall()
+    by_id = {row[0]: dict(zip(("id","name","unit","unit_cents","is_extra"), row)) for row in rows}
+    return [by_id[key] for key in RATES] + [v for k,v in by_id.items() if k not in RATES]
+
+def save_rate(c, execute, data):
+    if not isinstance(data, dict):
+        raise ValueError("Invalid material.")
+    action = data.get("action")
+    if action == "remove":
+        if set(data) != {"action","id"} or not isinstance(data["id"],str):
+            raise ValueError("Invalid material.")
+        if execute(c,"DELETE FROM custom_design_rates WHERE id=? AND is_extra=1",(data["id"],)).rowcount != 1:
+            raise ValueError("Only additional materials can be removed.")
+        return
+    price = data.get("unit_cents")
+    if type(price) is not int or not 1 <= price <= 1000000:
+        raise ValueError("Enter a positive CAD price up to $10,000.")
+    if action == "update" and set(data) == {"action","id","unit_cents"} and isinstance(data["id"],str):
+        if execute(c,"UPDATE custom_design_rates SET unit_cents=? WHERE id=?",(price,data["id"])).rowcount != 1:
+            raise ValueError("Material not found.")
+    elif action == "add" and set(data) == {"action","name","unit","unit_cents"}:
+        name, unit = data["name"], data["unit"]
+        if not isinstance(name,str) or not 1 <= len(name.strip()) <= 100 or not isinstance(unit,str) or not 1 <= len(unit.strip()) <= 30:
+            raise ValueError("Enter a material name and unit.")
+        if any(ord(ch)<32 or ord(ch)==127 for ch in name+unit):
+            raise ValueError("Invalid material name or unit.")
+        if execute(c,"SELECT COUNT(*) FROM custom_design_rates WHERE is_extra=1").fetchone()[0]>=100:
+            raise ValueError("Additional material limit reached.")
+        execute(c,"INSERT INTO custom_design_rates VALUES (?,?,?,?,1)",("extra_"+secrets.token_hex(12),name.strip(),unit.strip(),price))
+    else:
+        raise ValueError("Invalid material request.")
+
+def make_estimate(data, rates=None):
+    prices = RATES if rates is None else {r["id"]:(r["name"],r["unit"],r["unit_cents"]) for r in rates}
+    extras = {} if rates is None else {r["id"]:r for r in rates if r["is_extra"]}
     kind = data.get("kind")
     level = data.get("complexity")
     if kind not in CATEGORIES or level not in LEVELS:
@@ -54,9 +99,20 @@ def make_estimate(data):
     if level=="detailed": hours*=1.4
     rows=[]
     for key, units in items.items():
-        label, unit, price = RATES[key]; units*=qty
+        label, unit, price = prices[key]; units*=qty
         rows.append({"name":label,"unit":unit,"quantity":units,"unit_cents":price,"total_cents":units*price})
+    extra_id = data.get("extra_id", "")
+    extra_qty = data.get("extra_quantity", 0)
+    if not isinstance(extra_id,str) or type(extra_qty) is not int:
+        raise ValueError("Invalid additional material.")
+    if extra_id:
+        if extra_id not in extras or not 1 <= extra_qty <= 1000:
+            raise ValueError("Choose a valid additional material and quantity.")
+        label, unit, price = prices[extra_id]
+        rows.append({"name":label,"unit":unit,"quantity":extra_qty,"unit_cents":price,"total_cents":extra_qty*price})
+    elif extra_qty != 0:
+        raise ValueError("Choose an additional material.")
     material=sum(row["total_cents"] for row in rows)
     labor_hours=math.ceil(hours*2)/2*qty
-    labor=round(labor_hours*RATES["labor"][2])
-    return {"rows":rows,"material_cents":material,"labor_hours":labor_hours,"labor_rate_cents":RATES["labor"][2],"labor_cents":labor,"total_cents":material+labor,"currency":"CAD","estimate_only":True}
+    labor=round(labor_hours*prices["labor"][2])
+    return {"rows":rows,"material_cents":material,"labor_hours":labor_hours,"labor_rate_cents":prices["labor"][2],"labor_cents":labor,"total_cents":material+labor,"currency":"CAD","estimate_only":True}
