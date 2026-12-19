@@ -11,9 +11,21 @@ class CustomQuoteTests(unittest.TestCase):
             self.assertEqual(out['total_cents'],out['material_cents']+out['labor_cents'])
             self.assertTrue(out['estimate_only'])
     def test_invalid(self):
-        for value in (0,999,True,float('nan')):
+        for value in (0,-1,True,float('nan'),float('inf'),10**400):
             data=self.data();data['width']=value
             with self.assertRaises(ValueError):custom_quote.make_estimate(data)
+    def test_custom_dimensions_without_fixed_limits(self):
+        for kind in custom_quote.CATEGORIES:
+            data=self.data(kind)
+            data.update(width=240.5,height=180,depth=72)
+            out=custom_quote.make_estimate(data)
+            self.assertGreater(out['total_cents'],0)
+            data.update(width=5.125,height=9.5,depth=2.75)
+            self.assertGreater(custom_quote.make_estimate(data)['total_cents'],0)
+        data=self.data();data.update(width=999,height=200)
+        self.assertGreater(custom_quote.make_estimate(data)['total_cents'],0)
+        data.update(width=1e300,height=1e300)
+        with self.assertRaises(ValueError):custom_quote.make_estimate(data)
     def test_other_design_requires_manual_review(self):
         with self.assertRaises(ValueError):custom_quote.make_estimate(self.data('other'))
     def test_quantity(self):

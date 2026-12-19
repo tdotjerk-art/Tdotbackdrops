@@ -63,13 +63,22 @@ def make_estimate(data, rates=None):
     level = data.get("complexity")
     if kind not in CATEGORIES or level not in LEVELS:
         raise ValueError("Choose a supported design type and complexity.")
-    def dim(name, low, high):
+    def dim(name):
         value = data.get(name)
-        if isinstance(value, bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not low <= value <= high:
-            raise ValueError("Enter valid dimensions in inches.")
+        if isinstance(value, bool) or not isinstance(value, (int,float)):
+            raise ValueError("Enter positive dimensions in inches.")
+        try:
+            value = float(value)
+        except (ValueError, OverflowError):
+            raise ValueError("Enter valid dimensions in inches.") from None
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("Enter positive dimensions in inches.")
         return value
-    w, h = dim("width",12,120), dim("height",12,96)
-    d = dim("depth",6,48) if kind in ("plinth","bar","cubby") else 0
+    w, h = dim("width"), dim("height")
+    d = dim("depth") if kind in ("plinth","bar","cubby") else 0
+    # Guard numeric overflow only; there is no physical maximum dimension.
+    if not all(math.isfinite(v) for v in (w*h*100, w*d*100, h*d*100, (w+h+d)*100)):
+        raise ValueError("Measurements are too large for an automatic estimate.")
     qty = data.get("quantity")
     if type(qty) is not int or not 1 <= qty <= 10:
         raise ValueError("Quantity must be between 1 and 10.")
@@ -115,4 +124,7 @@ def make_estimate(data, rates=None):
     material=sum(row["total_cents"] for row in rows)
     labor_hours=math.ceil(hours*2)/2*qty
     labor=round(labor_hours*prices["labor"][2])
+    # Currency totals must remain exact when represented as JavaScript numbers.
+    if material+labor > 9007199254740991:
+        raise ValueError("Estimate is too large for an automatic calculation.")
     return {"rows":rows,"material_cents":material,"labor_hours":labor_hours,"labor_rate_cents":prices["labor"][2],"labor_cents":labor,"total_cents":material+labor,"currency":"CAD","estimate_only":True}

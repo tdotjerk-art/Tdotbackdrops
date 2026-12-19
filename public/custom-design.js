@@ -17,9 +17,27 @@
     if(kind==='other')status('cq-status','This design needs a manual review. Email tdotbackdrops@gmail.com with the photo and dimensions.');
     else status('cq-status','');
   }
-  form.addEventListener('input',invalidate);
-  $('cq-kind').addEventListener('change',fields);
-  fields();
+  const dimensionIds=['cq-width','cq-height','cq-depth'];
+  function feetText(inches){
+    const feet=Math.floor(inches/12), remainder=inches-feet*12;
+    return feet.toLocaleString('en-CA')+' ft '+Number(remainder.toFixed(4)).toLocaleString('en-CA',{maximumFractionDigits:4})+' in';
+  }
+  function updateDimensions(){
+    const lines=[];
+    for(const id of dimensionIds){
+      const input=$(id), active=id!=='cq-depth'||!$('cq-depth-label').hidden;
+      const value=Number(input.value);
+      input.setCustomValidity(active&&input.value!==''&&(!Number.isFinite(value)||value<=0)?'Enter a positive measurement.':'');
+      if(active&&input.value!==''&&Number.isFinite(value)&&value>0){
+        const label=id==='cq-width'?'Width':id==='cq-height'?'Height':'Depth';
+        lines.push(label+': '+feetText(value));
+      }
+    }
+    $('cq-feet-live').textContent=lines.join(' · ')||'Enter your measurements to see them in feet and inches.';
+  }
+  form.addEventListener('input',()=>{invalidate();updateDimensions();});
+  $('cq-kind').addEventListener('change',()=>{fields();updateDimensions();});
+  fields();updateDimensions();
   const extraBox=document.createElement('div');extraBox.hidden=true;
   const extraLabel=document.createElement('label');extraLabel.textContent='Optional additional material';
   const extraSelect=document.createElement('select');extraSelect.id='cq-extra-id';extraLabel.append(extraSelect);
@@ -53,7 +71,7 @@
     const out=await res.json();if(!res.ok)throw new Error(out.error||'Request unavailable');return out;
   }
   form.addEventListener('submit',async e=>{
-    e.preventDefault();invalidate();if(!form.reportValidity())return;
+    e.preventDefault();invalidate();updateDimensions();if(!form.reportValidity())return;
     const revision=estimateRevision;
     const payload={kind:field('cq-kind'),width:num('cq-width'),height:num('cq-height'),depth:num('cq-depth'),sections:num('cq-sections'),quantity:num('cq-qty'),complexity:field('cq-complexity'),extra_id:extraSelect.value,extra_quantity:extraSelect.value?Number(extraQty.value):0};
     $('cq-submit').disabled=true;status('cq-status','Calculating…');
