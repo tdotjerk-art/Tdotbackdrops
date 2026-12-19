@@ -756,7 +756,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404,{'error':'Image unavailable'})
         if path in ('/layered-rainbow-arch.webp','/royal-wave-triple-arch.webp'):
             return self.send(200,(BASE/'public'/path[1:]).read_bytes(),'image/webp',cache='public, max-age=86400')
-        if path in { '/styled/'+name+'.webp' for name in ('rectangle','classic','rainbow','square','fluted','bar','champagne','cart','welcome','travel','decoration-photos-v1') }:
+        if path in { '/styled/'+name+'.webp' for name in ('rectangle','classic','rainbow','square','fluted','bar','champagne','cart','welcome','travel','collection','decoration-photos-v1') }:
             return self.send(200,(BASE/'public'/path[1:]).read_bytes(),'image/webp',cache='public, max-age=86400')
         files={'/policies':('policies.html','text/html'),'/account':('account.html','text/html'),'/account.js':('account.js','application/javascript'),'/owner':('owner.html','text/html'),'/owner.js':('owner.js','application/javascript'),'/':('index.html','text/html'),'/analytics.js':('analytics.js','application/javascript'),'/app.js':('app.js','application/javascript'),'/product-preview.js':('product-preview.js','application/javascript'),'/language.js':('language.js','application/javascript'),'/style.css':('style.css','text/css')}
         if path in files:
