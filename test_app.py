@@ -641,6 +641,29 @@ class InstantPickupTests(unittest.TestCase):
             self.assertEqual(create.call_args.args[0]['total'],13559)
             return url
 
+    def test_royal_wave_pause_preserves_listing_stock_and_other_checkout(self):
+        with self.app.db() as c:
+            self.assertIn('BP04', self.instant.paused_products(c,self.app.execute))
+            self.assertIn('BP04', {p['id'] for p in self.app.current_products(c)})
+            self.app.execute(c,'INSERT INTO sale_inventory VALUES (?,?)',('BP04',1))
+        self.data['quotation']['items'].append({'id':'BP04','qty':1})
+        self.data['expected_total']=296058
+        with self.assertRaisesRegex(ValueError,'Royal Wave automatic payment is paused'):
+            self.reserve()
+        with self.app.db() as c:
+            self.assertEqual(self.app.execute(c,'SELECT quantity FROM sale_inventory WHERE product_id=?',('BP04',)).fetchone()[0],1)
+            self.assertEqual(self.app.execute(c,'SELECT COUNT(*) FROM commercial_requests').fetchone()[0],0)
+        self.data['quotation']['items'].pop()
+        self.data['expected_total']=13559
+        self.assertTrue(self.reserve().startswith('ORD-'))
+
+    def test_royal_wave_owner_can_resume_after_pause(self):
+        with self.app.db() as c:
+            self.app.execute(c,'UPDATE made_to_order SET enabled=1 WHERE product_id=?',('BP04',))
+        self.app.init()
+        with self.app.db() as c:
+            self.assertNotIn('BP04', self.instant.paused_products(c,self.app.execute))
+
     def test_reserve_exact_total_and_idempotency(self):
         ref=self.reserve()
         self.assertEqual(self.reserve(),ref)

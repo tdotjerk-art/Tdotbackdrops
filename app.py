@@ -83,6 +83,9 @@ def init():
         execute(c,'CREATE TABLE IF NOT EXISTS product_prices (product_id TEXT PRIMARY KEY, sale INTEGER NOT NULL CHECK(sale > 0), rental INTEGER NOT NULL CHECK(rental > 0))')
         # Apply the approved sale-price update once, preserving existing rental overrides.
         execute(c,'CREATE TABLE IF NOT EXISTS catalogue_migrations (id TEXT PRIMARY KEY)')
+        # Apply the owner's Royal Wave exception once; retain later dashboard changes.
+        if execute(c,"INSERT INTO catalogue_migrations VALUES ('royal-wave-payment-pause-20261219') ON CONFLICT(id) DO NOTHING RETURNING id").fetchone():
+            execute(c,'UPDATE made_to_order SET enabled=0 WHERE product_id=?',(instant_checkout.ROYAL_WAVE,))
         # The initial build ran one isolated stock fixture against this DB before
         # the connection was corrected. It inserted one CS-S without an order.
         # Remove only this known fixture, before automatic checkout can be enabled.
@@ -716,7 +719,10 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as c:
                     stock=dict(execute(c,'SELECT product_id,quantity FROM sale_inventory WHERE quantity>0').fetchall())
                     made=[r[0] for r in execute(c,'SELECT product_id FROM made_to_order WHERE enabled=1').fetchall()]
-                return self.send(200,{'enabled':bool(stock or made),'stock':stock,'made_to_order':made,'terms':instant_checkout.terms(),'tax_bps':instant_checkout.tax_bps()})
+                    paused=instant_checkout.paused_products(c,execute)
+                for pid in paused:
+                    stock.pop(pid,None)
+                return self.send(200,{'enabled':bool(stock or made),'stock':stock,'made_to_order':made,'paused':paused,'terms':instant_checkout.terms(),'tax_bps':instant_checkout.tax_bps()})
             except Exception:return self.send(503,{'enabled':False})
         if path=='/api/catalogue':
             try:

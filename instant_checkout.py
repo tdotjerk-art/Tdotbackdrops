@@ -7,6 +7,14 @@ import time
 
 import stripe_live
 
+ROYAL_WAVE = 'BP04'
+
+
+def paused_products(c, run):
+    # The owner can resume Royal Wave with its existing made-to-order control.
+    row = run(c, 'SELECT enabled FROM made_to_order WHERE product_id=?', (ROYAL_WAVE,)).fetchone()
+    return [] if row and row[0] == 1 else [ROYAL_WAVE]
+
 
 def production_business_days(quantity):
     """Confirmed made-to-order estimate: 5–7 days for the first two,
@@ -76,6 +84,8 @@ def reserve(c, app, data, now):
     if data.get('payment_preference') != 'undecided':
         raise ValueError('Use the card button for instant checkout.')
     q = app.quote(data.get('quotation'), app.current_products(c))
+    if any(item['id'] == ROYAL_WAVE for item in q['items']) and paused_products(c, run):
+        raise ValueError('Royal Wave automatic payment is paused. Submit an order request instead.')
     tax, total = final_price(q, tax_bps(), allow_custom=True)
     if expected != total:
         raise ValueError('The total changed. Review the updated amount before paying.')

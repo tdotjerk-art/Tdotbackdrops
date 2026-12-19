@@ -469,6 +469,7 @@ function updateCheckoutReview(){
  if(!cart.size){root.append(node('p','Choose equipment above to begin your order.'));return}
  const mode=el('mode').value;root.append(node('p',mode==='rental'?'One-day rental · '+(el('date').value||'Choose event date'):'Purchase'));
  for(const [id,qty] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const colour=colours.find(c=>c[0]===(chosenColours.get(id)||'001'));root.append(node('p',p.name+' × '+qty+' · '+(colour?colour[1]:'White')))}
+ if(mode==='sale'&&(pickupOptions.paused||[]).some(id=>cart.has(id)))root.append(node('p','Automatic payment is paused for the Royal Wave. You can still submit a request. To pay online for other eligible items, check out without the Royal Wave.'));
  root.append(node('p',el('total').textContent));const pay=pickupTotal();root.append(node('p',pay?'Free pickup · Tax '+money(pay.tax)+' · Final total '+money(pay.total):'Applicable tax and delivery are confirmed before payment.'));if(pay){
   root.append(node('p',pay.days?'Made to order: '+pay.made+' item(s), estimated '+pay.days.join('–')+' business days. Pickup arranged when ready.':'In stock; free pickup arranged with you.'));
   const terms=pickupOptions.terms;if(terms){root.append(node('p',terms.name+' · '+terms.address+' · '+terms.phone+' · '+terms.email),node('p',terms.refund_policy));}
