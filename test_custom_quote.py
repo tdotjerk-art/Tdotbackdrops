@@ -21,6 +21,30 @@ class CustomQuoteTests(unittest.TestCase):
             self.assertTrue(all(r.get("source_url") for r in out["rows"]))
         out=custom_quote.make_estimate(self.data("plinth"))
         self.assertEqual(next(r["unit_cents"] for r in out["rows"] if "Flexiform" in r["name"]),7499)
+    def test_primer_waiver_under_150_square_feet(self):
+        for height, expected in [(179.99, True),(180, False),(180.01, False)]:
+            data=self.data("panel");data.update(width=60,height=height)
+            out=custom_quote.make_estimate(data)
+            self.assertEqual(out["primer_charge_waived"],expected)
+            self.assertEqual(any("Bulls Eye" in r["name"] for r in out["rows"]),not expected)
+            self.assertTrue(any("BEHR" in r["name"] for r in out["rows"]))
+            self.assertEqual(out["material_cents"],sum(r["total_cents"] for r in out["rows"]))
+    def test_primer_waiver_counts_whole_order_not_waste(self):
+        data=self.data("panel");data.update(width=48,height=72,quantity=3)
+        out=custom_quote.make_estimate(data)
+        self.assertEqual(out["estimated_paintable_sqft"],144)
+        self.assertTrue(out["primer_charge_waived"])
+        data["quantity"]=4
+        out=custom_quote.make_estimate(data)
+        self.assertEqual(out["estimated_paintable_sqft"],192)
+        self.assertFalse(out["primer_charge_waived"])
+    def test_primer_waiver_all_design_types(self):
+        for kind in custom_quote.CATEGORIES:
+            data=self.data(kind);data.update(width=12,height=12,depth=12)
+            out=custom_quote.make_estimate(data)
+            self.assertTrue(out["primer_charge_waived"])
+            self.assertFalse(any("Bulls Eye" in r["name"] for r in out["rows"]))
+            self.assertTrue(any("BEHR" in r["name"] for r in out["rows"]))
     def test_invalid(self):
         for value in (0,-1,True,float('nan'),float('inf'),10**400):
             data=self.data();data['width']=value

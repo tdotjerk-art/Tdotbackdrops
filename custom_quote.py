@@ -123,6 +123,9 @@ def make_estimate(data, rates=None):
     if kind == "cubby" and (type(sections) is not int or not 2 <= sections <= 10):
         raise ValueError("Choose between 2 and 10 cubby compartments.")
     face = w*h
+    # Primer waiver uses estimated actual paintable panel area, not purchased stock/waste.
+    # Like the finishing allowance, count both faces and all pieces in the order.
+    panel_area = face
     # Conservative sheet allowance, not a cutting plan. 15% waste; standard 48 x 96 sheets.
     sheets = lambda area: max(1, math.ceil(area*1.15/4608))
     if kind in ("arch","panel"):
@@ -131,16 +134,19 @@ def make_estimate(data, rates=None):
         items = {"ply_half":plywood,"frame":max(2,math.ceil((2*h+w+24)/96)) }
         hours = 3 + face/1800
         if kind=="arch" and level=="detailed":
-            items["bend"]=sheets(face*.30); hours+=2
+            items["bend"]=sheets(face*.30); panel_area += face*.30; hours+=2
     elif kind=="plinth":
         items={"ply_threequarter":sheets(2*w*d),"bend":sheets(2*(w+d)*h),"frame":max(2,math.ceil(4*h/96)) }
+        panel_area = 2*w*d + 2*(w+d)*h
         hours=4+face/1800
     elif kind=="bar":
         items={"ply_threequarter":sheets(2*w*d),"ply_half":sheets((w+2*d)*h),"frame":max(3,math.ceil((4*h+4*w+4*d)/96)) }
+        panel_area = 2*w*d + (w+2*d)*h
         hours=5+(w+2*d)*h/1800
     else:
         # Rectangular cubby: perimeter, one full-width shelf, vertical dividers, and backing. No engineered load rating.
         items={"ply_threequarter":sheets(3*w*d+(sections+1)*h*d),"ply_half":sheets(face) }
+        panel_area = 3*w*d + (sections+1)*h*d + face
         hours=4+sections*.7+face/2400
     if level=="detailed": hours*=1.4
     # Allow whole retail packages per unit, and paint both exposed sides of
@@ -150,9 +156,12 @@ def make_estimate(data, rates=None):
     items.update({"short_screws":max(1,math.ceil(sheet_count/2)),
                   "long_screws":max(1,math.ceil((items.get("frame",0)+sheet_count)/5)),
                   "glue":max(1,math.ceil(sheet_count/3)),
-                  "primer":max(1,math.ceil(surface/300)),
                   "paint":max(1,math.ceil(2*surface/300)),
                   "sandpaper":max(1,math.ceil(sheet_count/2))})
+    project_area_sqft = panel_area * 2 * qty / 144
+    primer_waived = project_area_sqft < 150
+    if not primer_waived:
+        items["primer"] = max(1, math.ceil(surface/300))
     rows=[]
     for key, units in items.items():
         label, unit, price = prices[key]; units*=qty
@@ -184,4 +193,5 @@ def make_estimate(data, rates=None):
             "incidentals_cents":reserve,"gross_margin_percent":30,"selling_cents":selling,
             "hst_cents":hst,"grand_total_cents":selling+hst,
             "currency":"CAD","estimate_only":True,
-            "review_notice":"Supplier listings checked Dec 19, 2026; stock, exact materials, cutting yield, special hardware, labour, delivery and site requirements must be confirmed before any binding quote. Includes 15% sheet waste and a 10% material incidentals reserve; the reserve is a planning allowance, not a verified price."}
+            "estimated_paintable_sqft":project_area_sqft,"primer_charge_waived":primer_waived,
+            "review_notice":"Supplier listings checked Dec 19, 2026; stock, exact materials, cutting yield, special hardware, labour, delivery and site requirements must be confirmed before any binding quote. Includes 15% sheet waste and a 10% material incidentals reserve; the reserve is a planning allowance, not a verified price. Primer is not charged when the estimated total paintable surface (both faces, all units, excluding waste) is under 150 sq ft."}
