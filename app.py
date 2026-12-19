@@ -4,6 +4,7 @@ import accounts
 import stripe_sandbox
 import stripe_live
 import instant_checkout
+import custom_quote
 import sys
 import visitor_analytics
 from http.cookies import SimpleCookie
@@ -758,12 +759,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200,(BASE/'public'/path[1:]).read_bytes(),'image/webp',cache='public, max-age=86400')
         if path in { '/styled/'+name+'.webp' for name in ('rectangle','classic','rainbow','square','fluted','bar','champagne','cart','welcome','travel','collection','decoration-photos-v1') }:
             return self.send(200,(BASE/'public'/path[1:]).read_bytes(),'image/webp',cache='public, max-age=86400')
-        files={'/policies':('policies.html','text/html'),'/account':('account.html','text/html'),'/account.js':('account.js','application/javascript'),'/owner':('owner.html','text/html'),'/owner.js':('owner.js','application/javascript'),'/':('index.html','text/html'),'/analytics.js':('analytics.js','application/javascript'),'/app.js':('app.js','application/javascript'),'/product-preview.js':('product-preview.js','application/javascript'),'/language.js':('language.js','application/javascript'),'/style.css':('style.css','text/css')}
+        files={'/custom-design.js':('custom-design.js','application/javascript'),'/custom-design.css':('custom-design.css','text/css'),'/policies':('policies.html','text/html'),'/account':('account.html','text/html'),'/account.js':('account.js','application/javascript'),'/owner':('owner.html','text/html'),'/owner.js':('owner.js','application/javascript'),'/':('index.html','text/html'),'/analytics.js':('analytics.js','application/javascript'),'/app.js':('app.js','application/javascript'),'/product-preview.js':('product-preview.js','application/javascript'),'/language.js':('language.js','application/javascript'),'/style.css':('style.css','text/css')}
         if path in files:
             name,mime=files[path]; return self.send(200,(BASE/'public'/name).read_bytes(),mime+'; charset=utf-8')
         return self.send(404,{'error':'Not found'})
     def do_POST(self):
         path=urlsplit(self.path).path
+        if path=='/api/custom-design/estimate':
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=2048:return self.send(413,{'error':'Invalid request size'})
+                data=json.loads(self.rfile.read(length))
+                if not isinstance(data,dict) or set(data)!={'kind','width','height','depth','sections','quantity','complexity'}:raise ValueError('Invalid request')
+                return self.send(200,custom_quote.make_estimate(data))
+            except (ValueError,TypeError,KeyError):return self.send(400,{'error':'Invalid estimate details. Check the dimensions and try again.'})
+            except Exception:return self.send(503,{'error':'Custom quote service unavailable'})
         if path=='/api/stripe/live-webhook':
             if not stripe_live.enabled() or not os.environ.get('STRIPE_LIVE_WEBHOOK_SECRET','').startswith('whsec_'):return self.send(503,{'error':'Webhook unavailable'})
             try:
