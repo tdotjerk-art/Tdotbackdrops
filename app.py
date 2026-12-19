@@ -57,7 +57,6 @@ def execute(conn,sql,args=()):
 def init():
     with db() as c:
         visitor_analytics.init(c,execute)
-        execute(c,'CREATE TABLE IF NOT EXISTS custom_ai_usage (day TEXT PRIMARY KEY, count INTEGER NOT NULL)')
         execute(c,'CREATE TABLE IF NOT EXISTS stripe_live_sessions (session_id TEXT PRIMARY KEY, order_reference TEXT NOT NULL, customer_id TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL, created_at BIGINT NOT NULL)')
         execute(c,'CREATE TABLE IF NOT EXISTS stripe_sandbox_sessions (session_id TEXT PRIMARY KEY, order_reference TEXT NOT NULL, customer_id TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL, created_at BIGINT NOT NULL)')
         execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
@@ -571,8 +570,6 @@ class Handler(BaseHTTPRequestHandler):
         finally:AUTH_WORK.release()
     def do_GET(self):
         path=urlsplit(self.path).path
-        if path=='/api/custom-design/config':
-            return self.send(200,{'ai_enabled':custom_quote.ai_enabled()})
         if path=='/api/owner/analytics':
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
             try:
@@ -768,29 +765,16 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(404,{'error':'Not found'})
     def do_POST(self):
         path=urlsplit(self.path).path
-        if path in ('/api/custom-design/estimate','/api/custom-design/analyze'):
+        if path=='/api/custom-design/estimate':
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
             if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
             try:
                 length=int(self.headers.get('Content-Length','0'))
-                is_ai=path.endswith('/analyze')
-                if not 0<length<=(3000000 if is_ai else 2048):return self.send(413,{'error':'Invalid request size'})
+                if not 0<length<=2048:return self.send(413,{'error':'Invalid request size'})
                 data=json.loads(self.rfile.read(length))
-                if not isinstance(data,dict):raise ValueError('Invalid request')
-                if not is_ai:return self.send(200,custom_quote.make_estimate(data))
-                if not custom_quote.ai_enabled():return self.send(503,{'error':'Photo analysis is not enabled'})
-                if data.get('consent') is not True:return self.send(400,{'error':'Consent is required'})
-                # Bound paid calls across workers and restarts; invalid images are rejected first.
-                image=data.get('image')
-                custom_quote.clean_image(image)
-                today=date.today().isoformat()
-                limit=max(1,min(100,int(os.environ.get('CUSTOM_QUOTE_DAILY_LIMIT','10'))))
-                with db() as conn:
-                    execute(conn,'INSERT INTO custom_ai_usage VALUES (?,0) ON CONFLICT(day) DO NOTHING',(today,))
-                    changed=execute(conn,'UPDATE custom_ai_usage SET count=count+1 WHERE day=? AND count<?',(today,limit)).rowcount
-                if not changed:return self.send(429,{'error':'Daily photo analysis limit reached'})
-                return self.send(200,custom_quote.analyze(image))
-            except (ValueError,TypeError,KeyError):return self.send(400,{'error':'Invalid image or estimate details. Check the dimensions and try again.'})
+                if not isinstance(data,dict) or set(data)!={'kind','width','height','depth','sections','quantity','complexity'}:raise ValueError('Invalid request')
+                return self.send(200,custom_quote.make_estimate(data))
+            except (ValueError,TypeError,KeyError):return self.send(400,{'error':'Invalid estimate details. Check the dimensions and try again.'})
             except Exception:return self.send(503,{'error':'Custom quote service unavailable'})
         if path=='/api/stripe/live-webhook':
             if not stripe_live.enabled() or not os.environ.get('STRIPE_LIVE_WEBHOOK_SECRET','').startswith('whsec_'):return self.send(503,{'error':'Webhook unavailable'})

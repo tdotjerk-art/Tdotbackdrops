@@ -1,12 +1,12 @@
 (() => {
   const $=id=>document.getElementById(id);
   const form=$('cq-form'); if(!form)return;
-  let photo=null, estimateText='', generation=0;
+  let estimateText='', generation=0, estimateRevision=0;
   const money=c=>new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'}).format(c/100);
   const status=(id,msg)=>{$(id).textContent=msg;};
   const field=id=>$(id).value;
   const num=id=>Number(field(id));
-  function invalidate(){ $('cq-result').hidden=true; estimateText=''; }
+  function invalidate(){ estimateRevision++; $('cq-result').hidden=true; estimateText=''; }
   function fields(){
     const kind=field('cq-kind'), depth=['plinth','bar','cubby'].includes(kind);
     $('cq-depth-label').hidden=!depth; $('cq-depth').required=depth;
@@ -20,13 +20,9 @@
   form.addEventListener('input',invalidate);
   $('cq-kind').addEventListener('change',fields);
   fields();
-  fetch('/api/custom-design/config').then(r=>r.json()).then(data=>{
-    $('cq-ai').hidden=!data.ai_enabled;
-    if(!data.ai_enabled)status('cq-photo-status','Photo preview stays on your device. Select the design type below to estimate; automated photo analysis is not enabled.');
-  }).catch(()=>status('cq-photo-status','Photo preview stays on your device. Select the design type to estimate.'));
   $('cq-file').addEventListener('change',async()=>{
-    const id=++generation; photo=null; invalidate();
-    $('cq-preview').hidden=true; status('cq-suggestion',''); $('cq-consent').checked=false;
+    const id=++generation; invalidate();
+    $('cq-preview').hidden=true; 
     const file=$('cq-file').files[0];if(!file)return;
     if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>15*1024*1024){status('cq-photo-status','Choose a JPEG, PNG or WebP under 15 MB.');return;}
     try{
@@ -35,31 +31,22 @@
       const canvas=$('cq-preview');const scale=Math.min(1,1024/Math.max(bitmap.width,bitmap.height));
       canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
       const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
-      photo=canvas.toDataURL('image/jpeg',.82).split(',')[1];canvas.hidden=false;
-      status('cq-photo-status','Photo selected. Confirm the type and measurements, or use photo analysis if available.');
+      canvas.hidden=false;
+      status('cq-photo-status','Photo selected. Choose the design type and enter its measurements. The image stays on your device.');
     }catch{status('cq-photo-status','Unable to preview that photo. Try JPEG or PNG.');}
   });
   async function post(url,data){
     const res=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
     const out=await res.json();if(!res.ok)throw new Error(out.error||'Request unavailable');return out;
   }
-  $('cq-analyze').addEventListener('click',async()=>{
-    if(!photo||!$('cq-consent').checked){status('cq-suggestion','Select a valid image and agree to AI processing first.');return;}
-    const id=generation;$('cq-analyze').disabled=true;status('cq-suggestion','Analyzing design…');
-    try{
-      const result=await post('/api/custom-design/analyze',{image:photo,consent:true});
-      if(id!==generation)return;
-      $('cq-kind').value=result.kind;$('cq-complexity').value=result.complexity;fields();invalidate();
-      status('cq-suggestion','AI suggestion: '+result.summary+' Confirm the design type and enter the actual measurements.');
-    }catch(e){if(id===generation)status('cq-suggestion',e.message+' You can still choose the design manually.');}
-    finally{$('cq-analyze').disabled=false;}
-  });
   form.addEventListener('submit',async e=>{
     e.preventDefault();invalidate();if(!form.reportValidity())return;
+    const revision=estimateRevision;
     const payload={kind:field('cq-kind'),width:num('cq-width'),height:num('cq-height'),depth:num('cq-depth'),sections:num('cq-sections'),quantity:num('cq-qty'),complexity:field('cq-complexity')};
     $('cq-submit').disabled=true;status('cq-status','Calculating…');
     try{
       const out=await post('/api/custom-design/estimate',payload);
+      if(revision!==estimateRevision){status('cq-status','Details changed. Calculate again.');return;}
       const body=$('cq-rows');body.replaceChildren();
       out.rows.forEach(r=>{const tr=document.createElement('tr');[r.name,r.quantity+' '+r.unit,money(r.unit_cents),money(r.total_cents)].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.append(td);});body.append(tr);});
       const totals=$('cq-totals');totals.replaceChildren();
