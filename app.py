@@ -57,6 +57,7 @@ def execute(conn,sql,args=()):
 def init():
     with db() as c:
         visitor_analytics.init(c,execute)
+        custom_quote.init(c,execute)
         execute(c,'CREATE TABLE IF NOT EXISTS stripe_live_sessions (session_id TEXT PRIMARY KEY, order_reference TEXT NOT NULL, customer_id TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL, created_at BIGINT NOT NULL)')
         execute(c,'CREATE TABLE IF NOT EXISTS stripe_sandbox_sessions (session_id TEXT PRIMARY KEY, order_reference TEXT NOT NULL, customer_id TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL, created_at BIGINT NOT NULL)')
         execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
@@ -570,6 +571,13 @@ class Handler(BaseHTTPRequestHandler):
         finally:AUTH_WORK.release()
     def do_GET(self):
         path=urlsplit(self.path).path
+        if path in ('/api/owner/material-prices','/api/custom-design/materials'):
+            owner=path=='/api/owner/material-prices'
+            if owner and not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            try:
+                with db() as c:rates=custom_quote.list_rates(c,execute)
+                return self.send(200,{'currency':'CAD','materials':rates if owner else [r for r in rates if r['is_extra']]})
+            except Exception:return self.send(503,{'error':'Material prices unavailable'})
         if path=='/api/owner/analytics':
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
             try:
@@ -765,6 +773,18 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(404,{'error':'Not found'})
     def do_POST(self):
         path=urlsplit(self.path).path
+        if path=='/api/owner/material-prices':
+            if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=2048:raise ValueError('Invalid request')
+                data=json.loads(self.rfile.read(length))
+                with db() as c:custom_quote.save_rate(c,execute,data)
+                return self.send(200,{'ok':True})
+            except (ValueError,TypeError):return self.send(400,{'error':'Invalid material or price. Check the fields and try again.'})
+            except Exception:return self.send(503,{'error':'Unable to save material price'})
         if path=='/api/custom-design/estimate':
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
             if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
@@ -772,8 +792,10 @@ class Handler(BaseHTTPRequestHandler):
                 length=int(self.headers.get('Content-Length','0'))
                 if not 0<length<=2048:return self.send(413,{'error':'Invalid request size'})
                 data=json.loads(self.rfile.read(length))
-                if not isinstance(data,dict) or set(data)!={'kind','width','height','depth','sections','quantity','complexity'}:raise ValueError('Invalid request')
-                return self.send(200,custom_quote.make_estimate(data))
+                required={'kind','width','height','depth','sections','quantity','complexity'}
+                if not isinstance(data,dict) or not required<=set(data) or set(data)-required-{'extra_id','extra_quantity'}:raise ValueError('Invalid request')
+                with db() as c:rates=custom_quote.list_rates(c,execute)
+                return self.send(200,custom_quote.make_estimate(data,rates))
             except (ValueError,TypeError,KeyError):return self.send(400,{'error':'Invalid estimate details. Check the dimensions and try again.'})
             except Exception:return self.send(503,{'error':'Custom quote service unavailable'})
         if path=='/api/stripe/live-webhook':
