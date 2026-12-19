@@ -2,16 +2,40 @@
 import math
 import secrets
 
-# Initial Canadian estimate rates; saved owner edits take precedence.
+# Canadian supplier listings checked 2026-12-19, before tax.
+# Pack quantities are conservative planning allowances, not a cutting list.
 RATES = {
     "ply_half": ("1/2-inch premium sanded aspen plywood, 4 x 8 ft", "sheet", 7298),
     "ply_threequarter": ("3/4-inch premium sanded aspen plywood, 4 x 8 ft", "sheet", 8698),
-    "frame": ("Framing lumber, 8 ft", "piece", 650),
-    "bend": ("Flexible facing material, 4 x 8 ft", "sheet", 6000),
-    "hardware": ("Fasteners, glue and hardware", "allowance", 2500),
-    "finish": ("Primer, paint and finishing supplies", "allowance", 3500),
+    "frame": ("2 x 4 x 8 ft kiln-dried SPF framing lumber", "piece", 650),
+    "bend": ("3/8-inch Flexiform short-grain bending plywood, 4 x 8 ft", "sheet", 7499),
+    "short_screws": ("Paulin #8 x 1-1/4 inch wood screws, 100 count", "pack", 695),
+    "long_screws": ("Paulin #8 x 2 inch construction screws, 100 count", "pack", 1438),
+    "glue": ("Titebond II wood glue, 473 mL", "bottle", 1295),
+    "primer": ("Zinsser Bulls Eye 1-2-3 primer, 3.78 L", "can", 4997),
+    "paint": ("BEHR Premium Plus Ultra Pure White semi-gloss, 3.79 L", "can", 5147),
+    "sandpaper": ("Richard 120-grit 5-inch sanding sheets, 5 count", "pack", 599),
     "labor": ("Cutting, fabrication, assembly and finishing", "hour", 5000),
 }
+SOURCES = {
+    "ply_half": ("Home Depot Canada", "https://www.homedepot.ca/product/purebond-1-2-inch-x-4-feet-x-8-feet-sanded-aspen-plywood/1000861472", 7298),
+    "ply_threequarter": ("Home Depot Canada", "https://www.homedepot.ca/product/purebond-3-4-inch-x-4-feet-x-8-feet-sanded-aspen-plywood/1000861471", 8698),
+    "frame": ("RONA", "https://www.rona.ca/en/product/kiln-dried-spf-stud-grade-d4s-lumber-2-in-x-4-in-x-8-ft-ep248s-0971047", 426),
+    "bend": ("RONA", "https://www.rona.ca/en/product/3-8-in-x-4-ft-x-8-ft-flexiform-short-grain-plywood-n45976035480-8664017", 7499),
+    "short_screws": ("Home Depot Canada", "https://www.homedepot.ca/product/paulin-8x1-1-4-vis-a-bois/1000141297", 695),
+    "long_screws": ("Home Depot Canada", "https://www.homedepot.ca/product/paulin-8-x-2-inch-flat-head-square-drive-construction-screws-in-yellow-zinc-100pcs/1000174535", 1438),
+    "glue": ("Ardec", "https://ardec.ca/en/p/518/titebond-ii-premium-wood-glue", 1295),
+    "primer": ("Home Depot Canada", "https://www.homedepot.ca/product/1000123375", 4997),
+    "paint": ("Home Depot Canada", "https://www.homedepot.ca/s/en/home/categories/decor/paint/interior-paints/behr-premium-plus-ultra-pure-white", 5147),
+    "sandpaper": ("RONA", "https://www.rona.ca/en/product/richard-5-pack-120-grit-5-in-radial-sanding-sheets-18151-5-02715603", 599),
+}
+def source_details(key, cents):
+    if key not in SOURCES:
+        return {"price_status": "owner-set; not a supplier listing"}
+    supplier, url, listed = SOURCES[key]
+    status = "supplier listed" if cents == listed else ("budget above supplier listing" if cents > listed else "owner-set below supplier listing; review")
+    return {"supplier":supplier, "source_url":url, "listed_cents":listed,
+            "checked_on":"2026-12-19", "price_status":status}
 CATEGORIES = ("arch", "panel", "plinth", "bar", "cubby")
 LEVELS = ("simple", "detailed")
 def init(c, execute):
@@ -22,11 +46,24 @@ def init(c, execute):
     for key, (name, unit, cents) in RATES.items():
         execute(c, "INSERT INTO custom_design_rates VALUES (?,?,?,?,0) ON CONFLICT(id) DO NOTHING",
                 (key, name, unit, cents))
+    # Apply the supplier audit to existing installations, not just fresh DBs.
+    # Keep higher owner budgets, and do not overwrite later edits on restart.
+    execute(c, """CREATE TABLE IF NOT EXISTS custom_design_rate_migrations (id TEXT PRIMARY KEY)""")
+    applied = execute(c, "INSERT INTO custom_design_rate_migrations VALUES (?) ON CONFLICT(id) DO NOTHING",
+                      ("supplier-audit-2026-12-19",)).rowcount
+    if applied == 1:
+        execute(c, "UPDATE custom_design_rates SET unit_cents=5000 WHERE id='labor'")
+        for key, (name, unit, cents) in RATES.items():
+            execute(c, "UPDATE custom_design_rates SET name=?,unit=?,unit_cents=CASE WHEN unit_cents<? THEN ? ELSE unit_cents END WHERE id=?",
+                    (name,unit,cents,cents,key))
 
 def list_rates(c, execute):
     rows = execute(c, "SELECT id,name,unit,unit_cents,is_extra FROM custom_design_rates ORDER BY is_extra,id").fetchall()
     by_id = {row[0]: dict(zip(("id","name","unit","unit_cents","is_extra"), row)) for row in rows}
-    return [by_id[key] for key in RATES] + [v for k,v in by_id.items() if k not in RATES]
+    result = [by_id[key] for key in RATES] + [v for k,v in by_id.items() if k not in RATES and v["is_extra"]]
+    for row in result:
+        row.update(source_details(row["id"], row["unit_cents"]))
+    return result
 
 def save_rate(c, execute, data):
     if not isinstance(data, dict):
@@ -90,26 +127,36 @@ def make_estimate(data, rates=None):
     sheets = lambda area: max(1, math.ceil(area*1.15/4608))
     if kind in ("arch","panel"):
         plywood = sheets(face)
-        if w>48: plywood = max(plywood, math.ceil(w/48))
-        items = {"ply_half":plywood,"frame":max(2,math.ceil((2*h+w+24)/96)),"hardware":1,"finish":max(1,math.ceil(face/4608))}
+        plywood = max(plywood, min(math.ceil(w/48)*math.ceil(h/96), math.ceil(w/96)*math.ceil(h/48)))
+        items = {"ply_half":plywood,"frame":max(2,math.ceil((2*h+w+24)/96)) }
         hours = 3 + face/1800
         if kind=="arch" and level=="detailed":
             items["bend"]=sheets(face*.30); hours+=2
     elif kind=="plinth":
-        items={"ply_threequarter":sheets(2*w*d),"bend":sheets(2*(w+d)*h),"frame":max(2,math.ceil(4*h/96)),"hardware":1,"finish":1}
+        items={"ply_threequarter":sheets(2*w*d),"bend":sheets(2*(w+d)*h),"frame":max(2,math.ceil(4*h/96)) }
         hours=4+face/1800
     elif kind=="bar":
-        items={"ply_threequarter":sheets(2*w*d),"ply_half":sheets((w+2*d)*h),"frame":max(3,math.ceil((4*h+4*w+4*d)/96)),"hardware":2,"finish":2}
+        items={"ply_threequarter":sheets(2*w*d),"ply_half":sheets((w+2*d)*h),"frame":max(3,math.ceil((4*h+4*w+4*d)/96)) }
         hours=5+(w+2*d)*h/1800
     else:
-        # Rectangular cubby: perimeter, vertical dividers, and backing. No engineered load rating.
-        items={"ply_threequarter":sheets(2*w*d+(sections+1)*h*d),"ply_half":sheets(face),"hardware":2,"finish":2}
+        # Rectangular cubby: perimeter, one full-width shelf, vertical dividers, and backing. No engineered load rating.
+        items={"ply_threequarter":sheets(3*w*d+(sections+1)*h*d),"ply_half":sheets(face) }
         hours=4+sections*.7+face/2400
     if level=="detailed": hours*=1.4
+    # Allow whole retail packages per unit, and paint both exposed sides of
+    # the sheet stock. 300 sq ft per gallon per coat, vs typical 400 sq ft.
+    sheet_count = sum(items.get(k, 0) for k in ("ply_half","ply_threequarter","bend"))
+    surface = sheet_count * 64
+    items.update({"short_screws":max(1,math.ceil(sheet_count/2)),
+                  "long_screws":max(1,math.ceil((items.get("frame",0)+sheet_count)/5)),
+                  "glue":max(1,math.ceil(sheet_count/3)),
+                  "primer":max(1,math.ceil(surface/300)),
+                  "paint":max(1,math.ceil(2*surface/300)),
+                  "sandpaper":max(1,math.ceil(sheet_count/2))})
     rows=[]
     for key, units in items.items():
         label, unit, price = prices[key]; units*=qty
-        rows.append({"name":label,"unit":unit,"quantity":units,"unit_cents":price,"total_cents":units*price})
+        rows.append({"name":label,"unit":unit,"quantity":units,"unit_cents":price,"total_cents":units*price,**source_details(key,price)})
     extra_id = data.get("extra_id", "")
     extra_qty = data.get("extra_quantity", 0)
     if not isinstance(extra_id,str) or type(extra_qty) is not int:
@@ -118,13 +165,23 @@ def make_estimate(data, rates=None):
         if extra_id not in extras or not 1 <= extra_qty <= 1000:
             raise ValueError("Choose a valid additional material and quantity.")
         label, unit, price = prices[extra_id]
-        rows.append({"name":label,"unit":unit,"quantity":extra_qty,"unit_cents":price,"total_cents":extra_qty*price})
+        rows.append({"name":label,"unit":unit,"quantity":extra_qty,"unit_cents":price,"total_cents":extra_qty*price,**source_details(extra_id,price)})
     elif extra_qty != 0:
         raise ValueError("Choose an additional material.")
     material=sum(row["total_cents"] for row in rows)
     labor_hours=math.ceil(hours*2)/2*qty
     labor=round(labor_hours*prices["labor"][2])
-    # Currency totals must remain exact when represented as JavaScript numbers.
-    if material+labor > 9007199254740991:
+    # Separate unverified incidentals reserve (not a supplier price).
+    cost = material + labor
+    reserve = (material + 9) // 10
+    # 30% gross margin = cost / 0.70; round selling price UP to a cent.
+    selling = ((cost + reserve) * 100 + 69) // 70
+    hst = (selling * 13 + 50) // 100
+    if selling+hst > 9007199254740991:
         raise ValueError("Estimate is too large for an automatic calculation.")
-    return {"rows":rows,"material_cents":material,"labor_hours":labor_hours,"labor_rate_cents":prices["labor"][2],"labor_cents":labor,"total_cents":material+labor,"currency":"CAD","estimate_only":True}
+    return {"rows":rows,"material_cents":material,"labor_hours":labor_hours,
+            "labor_rate_cents":prices["labor"][2],"labor_cents":labor,"total_cents":cost,
+            "incidentals_cents":reserve,"gross_margin_percent":30,"selling_cents":selling,
+            "hst_cents":hst,"grand_total_cents":selling+hst,
+            "currency":"CAD","estimate_only":True,
+            "review_notice":"Supplier listings checked Dec 19, 2026; stock, exact materials, cutting yield, special hardware, labour, delivery and site requirements must be confirmed before any binding quote. Includes 15% sheet waste and a 10% material incidentals reserve; the reserve is a planning allowance, not a verified price."}

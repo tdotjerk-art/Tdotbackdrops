@@ -105,10 +105,11 @@ async function loadMaterialPrices(g){
     materialRecords.replaceChildren();
     for(const m of d.materials){
       const f=node('form');f.className='product';f.append(node('h3',m.name),node('p','Per '+m.unit+(m.is_extra?' · Optional additional material':'')));
+      if(m.source_url){const p=node('p',m.price_status+' · CAD $'+(m.listed_cents/100).toFixed(2)+' listed · '+m.checked_on+' · ');const a=node('a',m.supplier);a.href=m.source_url;a.target='_blank';a.rel='noopener noreferrer';p.append(a);f.append(p);}else f.append(node('p',m.price_status||'Owner-entered rate'));
       const price=materialPriceInput(f,(m.unit_cents/100).toFixed(2));const save=node('button','Save price');save.type='submit';f.append(save);
       f.onsubmit=async e=>{e.preventDefault();save.disabled=true;try{
         await api('/api/owner/material-prices',{action:'update',id:m.id,unit_cents:Math.round(Number(price.value)*100)});
-        if(g===generation)materialStatus.textContent=m.name+' saved. New estimates will use this price.';
+        if(g===generation){await loadMaterialPrices(g);if(g===generation)materialStatus.textContent=m.name+' saved. New estimates will use this price.';}
       }catch(err){if(g===generation)materialStatus.textContent=err.message}finally{save.disabled=false}};
       if(m.is_extra){const remove=node('button','Remove optional material');remove.type='button';remove.onclick=async()=>{
         if(!confirm('Remove '+m.name+' from future estimates?'))return;remove.disabled=true;

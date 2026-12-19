@@ -10,6 +10,17 @@ class CustomQuoteTests(unittest.TestCase):
             self.assertEqual(out['material_cents'],sum(r['total_cents'] for r in out['rows']))
             self.assertEqual(out['total_cents'],out['material_cents']+out['labor_cents'])
             self.assertTrue(out['estimate_only'])
+    def test_price_audit_and_margin(self):
+        for kind in custom_quote.CATEGORIES:
+            data=self.data(kind);data["complexity"]="detailed"
+            out=custom_quote.make_estimate(data)
+            cost=out["total_cents"]+out["incidentals_cents"]
+            self.assertEqual(out["selling_cents"],(cost*100+69)//70)
+            self.assertEqual(out["hst_cents"],(out["selling_cents"]*13+50)//100)
+            self.assertEqual(out["grand_total_cents"],out["selling_cents"]+out["hst_cents"])
+            self.assertTrue(all(r.get("source_url") for r in out["rows"]))
+        out=custom_quote.make_estimate(self.data("plinth"))
+        self.assertEqual(next(r["unit_cents"] for r in out["rows"] if "Flexiform" in r["name"]),7499)
     def test_invalid(self):
         for value in (0,-1,True,float('nan'),float('inf'),10**400):
             data=self.data();data['width']=value
@@ -33,6 +44,23 @@ class CustomQuoteTests(unittest.TestCase):
         self.assertEqual(custom_quote.make_estimate(data)['total_cents'],2*one['total_cents'])
 
 class MaterialPriceTests(unittest.TestCase):
+    def test_migrates_existing_database_once(self):
+        import sqlite3
+        c=sqlite3.connect(":memory:")
+        execute=lambda c,s,a=():c.execute(s,a)
+        c.execute("CREATE TABLE custom_design_rates (id TEXT PRIMARY KEY,name TEXT,unit TEXT,unit_cents INTEGER,is_extra INTEGER)")
+        c.executemany("INSERT INTO custom_design_rates VALUES (?,?,?,?,0)",[
+            ("bend","Old bend","sheet",6000),("ply_half","Old ply","sheet",6000),
+            ("ply_threequarter","Old ply","sheet",9999),("hardware","Legacy hardware","allowance",2500)])
+        custom_quote.init(c,execute)
+        rates={r["id"]:r for r in custom_quote.list_rates(c,execute)}
+        self.assertEqual(rates["bend"]["unit_cents"],7499)
+        self.assertEqual(rates["ply_half"]["unit_cents"],7298)
+        self.assertEqual(rates["ply_threequarter"]["unit_cents"],9999)
+        self.assertNotIn("hardware",rates)
+        custom_quote.save_rate(c,execute,{"action":"update","id":"bend","unit_cents":9000})
+        custom_quote.init(c,execute)
+        self.assertEqual(next(r["unit_cents"] for r in custom_quote.list_rates(c,execute) if r["id"]=="bend"),9000)
     def test_rate_persistence_and_extra(self):
         import sqlite3
         c=sqlite3.connect(':memory:')
