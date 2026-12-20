@@ -5,6 +5,7 @@ import stripe_sandbox
 import stripe_live
 import instant_checkout
 import custom_quote
+import design_templates
 import sys
 import visitor_analytics
 from http.cookies import SimpleCookie
@@ -785,6 +786,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200,{'ok':True})
             except (ValueError,TypeError):return self.send(400,{'error':'Invalid material or price. Check the fields and try again.'})
             except Exception:return self.send(503,{'error':'Unable to save material price'})
+        if path=='/api/custom-design/template-estimate':
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=2048:return self.send(413,{'error':'Invalid request size'})
+                data=json.loads(self.rfile.read(length))
+                with db() as c:rates=custom_quote.list_rates(c,execute)
+                return self.send(200,design_templates.estimate(data,rates))
+            except (ValueError,TypeError,KeyError) as e:return self.send(400,{'error':str(e)})
+            except Exception:return self.send(503,{'error':'Unable to calculate this design. Request review.'})
         if path=='/api/custom-design/estimate':
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
             if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
@@ -793,7 +805,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0<length<=2048:return self.send(413,{'error':'Invalid request size'})
                 data=json.loads(self.rfile.read(length))
                 required={'kind','width','height','depth','sections','quantity','complexity'}
-                if not isinstance(data,dict) or not required<=set(data) or set(data)-required-{'extra_id','extra_quantity','plan_confirmed','reference_photo_attached','usage','paintable_sqft','labor_hours'}:raise ValueError('Invalid request')
+                if not isinstance(data,dict) or not required<=set(data) or set(data)-required-{'extra_id','extra_quantity','plan_confirmed','reference_photo_attached','photo_reference_only','usage','paintable_sqft','labor_hours'}:raise ValueError('Invalid request')
                 with db() as c:rates=custom_quote.list_rates(c,execute)
                 return self.send(200,custom_quote.make_estimate(data,rates))
             except ValueError as e:return self.send(400,{'error':str(e)})
@@ -1285,4 +1297,5 @@ if __name__=='__main__':
     Thread(target=pilot_recovery_check,daemon=True).start()
     Thread(target=stripe_self_check,daemon=True).start()
     ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),Handler).serve_forever()
+
 

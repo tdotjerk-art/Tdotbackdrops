@@ -112,7 +112,7 @@ def usage_rates(rates):
 
 def make_estimate(data, rates=None):
     # No photograph inference, no guessed bill of materials or automatic photo quote.
-    if not isinstance(data,dict) or data.get("plan_confirmed") is not True or data.get("reference_photo_attached") is not False:
+    if not isinstance(data,dict) or data.get("plan_confirmed") is not True or (data.get("reference_photo_attached") is not False and not (data.get("reference_photo_attached") is True and data.get("photo_reference_only") is True)):
         raise ValueError("A reference photo or unverified design requires T Dot Backdrops to review the material list first.")
     kind = data.get("kind")
     if kind not in CATEGORIES:
@@ -190,3 +190,4 @@ def make_estimate(data, rates=None):
             "estimated_paintable_sqft":float(paintable),"primer_charge_waived":primer_waived,
             "estimate_only":True,
             "review_notice":"Cost estimate only, based on your confirmed whole-order material quantities and labour (not photo analysis). Supplier listings were checked Dec 19, 2026, not live stock or current price checks. T Dot Backdrops must verify the cut list, offcuts, safety, current supplier availability and final selling price before any order. Ten or fewer screws are included; primer is included for painted areas under 150 sq ft."}
+

@@ -1,0 +1,61 @@
+import unittest
+import design_templates as d
+from decimal import Decimal as D
+
+def sample(**kwargs):
+    p=dict(kind='panel',complexity='simple',width=48,height=72,depth=16,sections=5,quantity=1,material='ply_half',finish='raw',template_confirmed=True)
+    p.update(kwargs)
+    return p
+
+class AutoTemplateTests(unittest.TestCase):
+    def test_single_panel(self):
+        r=d.estimate(sample())
+        self.assertEqual(r['rows'][0]['quantity'],1)
+        self.assertEqual(r['rows'][0]['total_cents'],7298)
+        self.assertEqual(r['cut_list'],[{'name':'Rectangular panel','width':48.,'height':72.,'quantity':1}])
+        self.assertFalse(any('bending plywood' in x['name'] for x in r['rows']))
+        self.assertTrue(r['estimate_only'])
+    def test_nest_rotated_and_kerf(self):
+        self.assertEqual(d.sheets([(D(20),D(40))]*4),1)
+        self.assertEqual(d.sheets([(D(24),D(96))]*2),2)
+        self.assertEqual(d.sheets([(D(95),D(47))]),1)
+    def test_all_templates(self):
+        for kind in d.SUPPORTED:
+            r=d.estimate(sample(kind=kind,width=36,height=36,depth=16,finish='white'))
+            self.assertGreater(r['total_cents'],0)
+            self.assertTrue(r['primer_charge_waived'])
+            self.assertFalse(any('bending plywood' in x['name'] for x in r['rows']))
+    def test_quantity_and_paint(self):
+        r=d.estimate(sample(quantity=2,finish='white'))
+        self.assertEqual(r['rows'][0]['quantity'],2)
+        self.assertEqual(r['cut_list'][0]['quantity'],2)
+        self.assertTrue(r['primer_charge_waived'])
+        r=d.estimate(sample(quantity=5,finish='white'))
+        self.assertFalse(r['primer_charge_waived'])
+        self.assertTrue(any('primer' in x['name'] for x in r['rows']))
+    def test_no_unverified_cases(self):
+        for opts in (dict(kind='learning_tower'),dict(kind='layered_arch'),dict(complexity='detailed'),dict(template_confirmed=False),dict(width=49,height=97),dict(material='bend'),dict(quantity=0),dict(finish='other')):
+            with self.assertRaises(ValueError):d.estimate(sample(**opts))
+    def test_open_back_cubby(self):
+        r=d.estimate(sample(kind='cubby',width=48,height=36,depth=12,sections=5,material='ply_threequarter'))
+        self.assertEqual(r['cut_list'][1]['quantity'],6)
+        self.assertEqual(r['cut_list'][1]['width'],34.5)
+        self.assertFalse(any('back' in p['name'].lower() for p in r['cut_list']))
+    def test_http_template(self):
+        import app,tempfile,threading,json,urllib.request,urllib.error
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp,patch.object(app,'SQLITE_PATH',tmp+'/test.db'):
+            app.init()
+            server=app.ThreadingHTTPServer(('127.0.0.1',0),app.Handler)
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            host='127.0.0.1:'+str(server.server_port)
+            def call(data,origin=True):
+                req=urllib.request.Request('http://'+host+'/api/custom-design/template-estimate',data=json.dumps(data).encode(),headers={'Content-Type':'application/json','Origin':'https://'+host if origin else 'https://example.com'})
+                try:
+                    with urllib.request.urlopen(req,timeout=5) as r:return r.status,json.load(r)
+                except urllib.error.HTTPError as e:return e.code,json.load(e)
+            try:
+                self.assertEqual(call(sample())[0],200)
+                self.assertEqual(call(sample(kind='learning_tower'))[0],400)
+                self.assertEqual(call(sample(),False)[0],403)
+            finally:server.shutdown();server.server_close();thread.join()
