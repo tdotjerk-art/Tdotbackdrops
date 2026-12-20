@@ -27,13 +27,13 @@ def finances(c,ex):
     sales=rentals=receipts=refunds=deposit=0
     for ref,snapshot,total,tax,status in rows:
         q=json.loads(snapshot).get('quotation',{}); damage=int(q.get('damage_deposit') or 0)
-        received=ex(c,'SELECT COALESCE(SUM(amount),0) FROM manual_payments WHERE order_reference=?',(ref,)).fetchone()[0]
-        refunded=ex(c,'SELECT COALESCE(SUM(amount),0) FROM manual_refunds WHERE order_reference=?',(ref,)).fetchone()[0]
+        received=int(ex(c,'SELECT COALESCE(SUM(amount),0) FROM manual_payments WHERE order_reference=?',(ref,)).fetchone()[0])
+        refunded=int(ex(c,'SELECT COALESCE(SUM(amount),0) FROM manual_refunds WHERE order_reference=?',(ref,)).fetchone()[0])
         receipts+=received;refunds+=refunded
         net=max(0,received-refunded); deposit+=min(net,damage)
         earned=max(0,min(total-tax-damage,net-tax-damage))
         if q.get('mode')=='rental':rentals+=earned
         else:sales+=earned
-    expenses=ex(c,'SELECT COALESCE(SUM(amount),0) FROM business_expenses').fetchone()[0]
+    expenses=int(ex(c,'SELECT COALESCE(SUM(amount),0) FROM business_expenses').fetchone()[0])
     recent=ex(c,'SELECT reference,expense_date,category,description,amount FROM business_expenses ORDER BY expense_date DESC,reference DESC LIMIT 100').fetchall()
     return dict(sales=sales,rentals=rentals,receipts=receipts,refunds=refunds,deposit=deposit,expenses=expenses,net=sales+rentals-expenses,records=[dict(zip(('reference','date','category','description','amount'),r)) for r in recent])

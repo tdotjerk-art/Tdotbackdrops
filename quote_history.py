@@ -47,7 +47,7 @@ def enqueue(c,execute,reference):
     # one notice per estimate; never forward an arbitrary guest-supplied email.
     # Repeated same-project requests still remain in history, but avoid flooding business inbox.
     row=execute(c,"SELECT customer_id,project,estimate FROM custom_quote_history WHERE reference=?",(reference,)).fetchone()
-    duplicate=execute(c,"SELECT h.reference FROM custom_quote_history h JOIN custom_quote_notices n ON n.reference=h.reference WHERE h.reference<>? AND (h.customer_id=? OR (h.customer_id IS NULL AND ? IS NULL)) AND h.project=? AND h.estimate=? AND h.created_at>=? AND n.status IN ('pending','sending','accepted') LIMIT 1",(reference,row[0],row[0],row[1],row[2],int(time.time())-600)).fetchone()
+    duplicate=execute(c,"SELECT h.reference FROM custom_quote_history h JOIN custom_quote_notices n ON n.reference=h.reference WHERE h.reference<>? AND (h.customer_id=? OR (h.customer_id IS NULL AND CAST(? AS TEXT) IS NULL)) AND h.project=? AND h.estimate=? AND h.created_at>=? AND n.status IN ('pending','sending','accepted') LIMIT 1",(reference,row[0],row[0],row[1],row[2],int(time.time())-600)).fetchone()
     execute(c,"INSERT INTO custom_quote_notices VALUES (?,?) ON CONFLICT(reference) DO NOTHING",(reference,'duplicate' if duplicate else 'pending'))
 
 def deliver(app):
