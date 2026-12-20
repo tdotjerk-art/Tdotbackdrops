@@ -182,5 +182,5 @@ def estimate(data,rates=None):
         'Sheet count uses a feasible rectangular cut layout with a 1/8-inch kerf; offcuts are not credited unless reusable stock is confirmed. '
         'Estimated labour uses 1 hr setup/handling per unit, 0.4 hr per cut part, 0.3 hr extra per arch and 35 sq ft/hr for painting, rounded up to 15 minutes. '
         'Oversized blanks are divided to fit standard sheets, with provisional seam backing, screws, glue and added joining labour (15 min per backing cut plus 30 min per 8 ft of seam). Seam allowances are not a structural design; supports and join details must be verified. Joined designs include provisional screw/glue consumption; finish is two white coats on both faces using manufacturer low-end coverage. '
-        'Prices use the existing dated supplier rate card, not live inventory. Confirm construction, support, quantities, finishing, supplier prices and shop time before issuing a final selling price.')
+        'Supplier verification status is shown per material; unverified or stale prices are saved budget rates. Confirm construction, support, quantities, finishing, supplier prices and shop time before issuing a final selling price.')
     return result

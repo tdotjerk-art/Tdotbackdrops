@@ -141,3 +141,42 @@ class MaterialPriceTests(unittest.TestCase):
                 self.assertEqual(call('/api/custom-design/estimate',data)[0],400)
             finally:
                 server.shutdown();server.server_close();thread.join()
+
+
+class BusinessUpgradeTests(unittest.TestCase):
+    def test_supplier_exact_cad_in_stock(self):
+        import supplier_verify,json
+        url='https://www.rona.ca/en/product/example-12345678'
+        product={'@type':'Product','sku':'12345678','offers':{'@type':'Offer','priceCurrency':'CAD','price':'74.99','availability':'https://schema.org/InStock'}}
+        def page(p):return '<script type="application/ld+json">'+json.dumps(p)+'</script>'
+        self.assertEqual(supplier_verify.extract(page(product),url),7499)
+        for bad in [{**product,'sku':'99999999'},{**product,'offers':{**product['offers'],'priceCurrency':'USD'}},{**product,'offers':{**product['offers'],'availability':'https://schema.org/OutOfStock'}}]:
+            with self.assertRaises(ValueError):supplier_verify.extract(page(bad),url)
+    def test_pdf_and_quote_email_deduplication(self):
+        import sqlite3,quote_history,quote_pdf
+        c=sqlite3.connect(':memory:')
+        def ex(c,s,a=()):return c.execute(s,a)
+        c.execute('CREATE TABLE customers (id TEXT PRIMARY KEY, email TEXT)')
+        quote_history.init(c,ex)
+        data=CustomQuoteTests().data()
+        result=custom_quote.make_estimate(data)
+        ref=quote_history.record(c,ex,data,'estimated',None,result)
+        quote_history.enqueue(c,ex,ref)
+        ref2=quote_history.record(c,ex,data,'estimated',None,result)
+        quote_history.enqueue(c,ex,ref2)
+        self.assertEqual(c.execute('SELECT status FROM custom_quote_notices WHERE reference=?',(ref2,)).fetchone()[0],'duplicate')
+        self.assertTrue(quote_pdf.render_custom_pdf(ref,quote_history.project(data),result).startswith(b'%PDF'))
+        self.assertEqual(quote_history.report(c,ex)['total'],2)
+    def test_finances_expense_validation(self):
+        import sqlite3,business_ops
+        c=sqlite3.connect(':memory:')
+        def ex(c,s,a=()):return c.execute(s,a)
+        c.execute('CREATE TABLE commercial_orders (reference TEXT PRIMARY KEY,snapshot TEXT,total INTEGER,tax INTEGER,status TEXT)')
+        c.execute('CREATE TABLE instant_pickups (reference TEXT,status TEXT)')
+        c.execute('CREATE TABLE manual_payments (order_reference TEXT,amount INTEGER)')
+        c.execute('CREATE TABLE manual_refunds (order_reference TEXT,amount INTEGER)')
+        business_ops.init(c,ex)
+        d={'date':'2026-01-01','description':'Plywood','category':'materials','amount':7499,'key':'test-expense-00001'}
+        business_ops.expense(c,ex,d);business_ops.expense(c,ex,d)
+        self.assertEqual(business_ops.finances(c,ex)['expenses'],7499)
+        with self.assertRaises(ValueError):business_ops.expense(c,ex,{**d,'amount':-1})

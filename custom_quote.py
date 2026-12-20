@@ -1,6 +1,8 @@
 """Custom design estimates: local preview and owner-managed CAD rate card."""
 import math
 import secrets
+import time
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_CEILING
 
 # Canadian supplier listings checked 2026-12-19, before tax.
@@ -42,6 +44,8 @@ def source_details(key, cents):
 CATEGORIES = ("arch", "open_arch", "layered_arch", "panel", "plinth", "bar", "cubby")
 LEVELS = ("simple", "detailed")
 def init(c, execute):
+    import supplier_verify
+    supplier_verify.init(c,execute)
     execute(c, """CREATE TABLE IF NOT EXISTS custom_design_rates (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, unit TEXT NOT NULL,
         unit_cents INTEGER NOT NULL CHECK(unit_cents BETWEEN 1 AND 1000000),
@@ -66,6 +70,20 @@ def list_rates(c, execute):
     result = [by_id[key] for key in RATES] + [v for k,v in by_id.items() if k not in RATES and v["is_extra"]]
     for row in result:
         row.update(source_details(row["id"], row["unit_cents"]))
+    checks={r[0]:r[1:] for r in execute(c,'SELECT id,checked_at,status,cents FROM supplier_checks').fetchall()}
+    for row in result:
+        if row['id'] not in SOURCES:continue
+        check=checks.get(row['id'])
+        if check:
+            stamp,state,price=check
+            row['last_attempt']=datetime.fromtimestamp(stamp,timezone.utc).strftime('%Y-%m-%d')
+            if state=='verified' and price is not None and time.time()-stamp<=86400:
+                row['listed_cents']=price
+                row['checked_on']=row['last_attempt']
+                row['unit_cents']=max(row['unit_cents'],price)
+                row['price_status']='verified CAD in-stock listing; budget at or above listing'
+            else:row['price_status']='automatic verification unavailable or stale; saved budget, review before order'
+        else:row['price_status']='automatic verification pending; saved budget, review before order'
     return result
 
 def save_rate(c, execute, data):
@@ -173,7 +191,7 @@ def make_estimate(data, rates=None):
         amount=0 if k in ("short_screws","long_screws") and screw_count<=10 else cents(n*price/pack_size)
         row={"name":label,"unit":unit,"quantity":float(n),"unit_cents":price,
              "retail_unit":retail_unit,"package_quantity":pack_size,"total_cents":amount,
-             "included":amount==0,**source_details(k,price)}
+             "included":amount==0,**(next(({x:y for x,y in r.items() if x in ("supplier","source_url","listed_cents","checked_on","price_status","last_attempt")} for r in rates if r["id"]==k),source_details(k,price)) if rates is not None else source_details(k,price))}
         rows.append(row)
     material=sum(r["total_cents"] for r in rows)
     labor=cents(labor_hours*prices["labor"][2])
@@ -189,5 +207,5 @@ def make_estimate(data, rates=None):
             "hst_cents":hst,"grand_total_cents":selling+hst,"currency":"CAD",
             "estimated_paintable_sqft":float(paintable),"primer_charge_waived":primer_waived,
             "estimate_only":True,
-            "review_notice":"Cost estimate only, based on your confirmed whole-order material quantities and labour (not photo analysis). Supplier listings were checked Dec 19, 2026, not live stock or current price checks. T Dot Backdrops must verify the cut list, offcuts, safety, current supplier availability and final selling price before any order. Ten or fewer screws are included; primer is included for painted areas under 150 sq ft."}
+            "review_notice":"Cost estimate only, based on your confirmed whole-order material quantities and labour (not photo analysis). Supplier verification status is shown per material. Unverified or stale prices are saved budget rates, not live quotes. T Dot Backdrops must verify the cut list, offcuts, safety, current supplier availability and final selling price before any order. Ten or fewer screws are included; primer is included for painted areas under 150 sq ft."}
 

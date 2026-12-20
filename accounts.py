@@ -188,3 +188,14 @@ def send_paid_order_notice(order):
     with urlopen(req,timeout=10) as response:
         if response.status!=201:raise RuntimeError('Email request failed')
 
+
+def send_custom_quote_notice(reference,project,result,email=None):
+    import base64
+    from quote_pdf import render_custom_pdf
+    sender=normalize_email(os.environ['BREVO_SENDER_EMAIL'])
+    # Business notification only; verified customers can download the estimate.
+    text='New provisional custom build estimate '+reference+'\nDesign: '+str(project.get('kind',''))+'\nCustomer: '+(email or 'Anonymous guest')+'\nEstimated total CAD $'+format(result['grand_total_cents']/100,'.2f')+'\nReview material availability and construction before issuing a final quote.'
+    payload={'sender':{'name':'T Dot Backdrops','email':sender},'to':[{'email':sender}],'subject':'Custom estimate '+reference,'textContent':text,'attachment':[{'content':base64.b64encode(render_custom_pdf(reference,project,result)).decode(),'name':reference+'.pdf'}]}
+    req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
+    with urlopen(req,timeout=10) as response:
+        if response.status!=201:raise RuntimeError('Email request failed')

@@ -1,12 +1,13 @@
 (() => {
   const $=id=>document.getElementById(id);
   const form=$('cq-form'); if(!form)return;
-  let estimateText='', estimateRef='', generation=0, estimateRevision=0;
+  let estimateText='', estimateRef='', pdfData='', generation=0, estimateRevision=0;
+  let detailedRates=[];
   const money=c=>new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'}).format(c/100);
   const status=(id,msg)=>{$(id).textContent=msg;};
   const field=id=>$(id).value;
   const num=id=>Number(field(id));
-  function invalidate(){ estimateRevision++; $('cq-result').hidden=true; estimateText=''; estimateRef=''; }
+  function invalidate(){ estimateRevision++; $('cq-result').hidden=true; estimateText=''; estimateRef='';pdfData=''; $('cq-download').hidden=true; }
   const templates={
     open_arch:'Flat open arch face with concentric rounded opening. No feet or support; opening width determines the border.',
     arch:'Flat solid arch face with rounded top; larger sizes are estimated in joined sections. No stands, bracing, hinges or mounting hardware.',
@@ -23,6 +24,7 @@
     $('cq-opening-label').hidden=kind!=='open_arch';$('cq-opening').required=kind==='open_arch'&&automatic;
     $('cq-custom-colour-label').hidden=!customFinish;
     $('cq-auto-panel').hidden=!automatic;
+    $('cq-detailed-panel').hidden=!(kind&& !['learning_tower','other'].includes(kind)&& !automatic && !customFinish);
     $('cq-template-description').textContent=templates[kind]||'';
     $('cq-auto-submit').disabled=busy||!automatic;
     $('cq-review-details').open=!!kind&&!automatic;
@@ -84,7 +86,7 @@
     fetch('/api/custom-design/history-event',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),keepalive:true}).catch(()=>{});
   }
   function renderResult(out,payload){
-      estimateRef=out.reference||'';
+      estimateRef=out.reference||'';pdfData=out.pdf_base64||'';$('cq-download').hidden=!pdfData;
       $('cq-reference').textContent=estimateRef?'Estimate reference: '+estimateRef:'';
 
       $('cq-breakdown').open=false;const cut=$('cq-cut-list');cut.replaceChildren();cut.hidden=!out.cut_list;if(out.cut_list){const title=document.createElement('h4');title.textContent='Estimated cutting list';cut.append(title);const ul=document.createElement('ul');for(const p of out.cut_list){const li=document.createElement('li');li.textContent=p.quantity+' × '+p.name+' — '+p.width+' × '+p.height+' in';ul.append(li);}cut.append(ul);const desc=document.createElement('p');desc.textContent=out.template_description;cut.append(desc);}
@@ -107,6 +109,26 @@
     try{const out=await post('/api/custom-design/template-estimate',payload);if(revision!==estimateRevision)return;renderResult(out,payload);}
     catch(e){if(revision===estimateRevision){status('cq-status',e.message);$('cq-review-details').open=true;}}
     finally{busy=false;$('cq-auto-submit').disabled=false;}
+  });
+  fetch('/api/custom-design/materials').then(r=>r.json()).then(d=>{
+    detailedRates=d.usage_rates||[];
+    for(const rate of detailedRates){
+      const label=document.createElement('label'),input=document.createElement('input');
+      label.textContent=rate.name+' — '+rate.usage_unit;
+      input.id='cq-use-'+rate.id;input.type='number';input.min=0;input.step=rate.whole_units?'1':'any';input.value='0';label.append(input);$('cq-material-fields').append(label);
+    }
+  }).catch(()=>{$('cq-detailed-submit').disabled=true;});
+  $('cq-detailed-submit').addEventListener('click',async()=>{
+    if(busy)return;invalidate();
+    if(!$('cq-plan-confirm').checked){status('cq-status','Confirm your material quantities and labour first.');return;}
+    const data={...basePayload(),finish:field('cq-finish'),plan_confirmed:true,reference_photo_attached:!!$('cq-file').files.length,photo_reference_only:true,usage:Object.fromEntries(detailedRates.map(r=>[r.id,num('cq-use-'+r.id)])),paintable_sqft:num('cq-painted'),labor_hours:num('cq-hours')};
+    const revision=estimateRevision;busy=true;$('cq-detailed-submit').disabled=true;
+    try{const out=await post('/api/custom-design/estimate',data);if(revision===estimateRevision)renderResult(out,data);}
+    catch(e){if(revision===estimateRevision)status('cq-status',e.message);}
+    finally{busy=false;$('cq-detailed-submit').disabled=false;}
+  });
+  $('cq-download').addEventListener('click',()=>{
+    if(!pdfData)return;const bytes=Uint8Array.from(atob(pdfData),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'})),a=document.createElement('a');a.href=url;a.download=estimateRef+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   });
   $('cq-review').addEventListener('click',()=>historyEvent('review_email_opened'));
   $('cq-email').addEventListener('click',()=>historyEvent('estimate_email_opened'));

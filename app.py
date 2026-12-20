@@ -7,6 +7,8 @@ import instant_checkout
 import custom_quote
 import design_templates
 import quote_history
+import supplier_verify
+import business_ops
 import sys
 import visitor_analytics
 from http.cookies import SimpleCookie
@@ -66,10 +68,12 @@ def init():
         init_inventory(c)
         accounts.init_accounts(c,execute)
         quote_history.init(c,execute)
+        supplier_verify.init(c,execute)
         execute(c,'CREATE TABLE IF NOT EXISTS delivery_zones (prefix TEXT PRIMARY KEY, label TEXT NOT NULL, sale_fee INTEGER NOT NULL CHECK(sale_fee>=0), rental_fee INTEGER NOT NULL CHECK(rental_fee>=0), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))')
         execute(c,"CREATE TABLE IF NOT EXISTS commercial_requests (reference TEXT PRIMARY KEY, request_key TEXT UNIQUE NOT NULL, created_at BIGINT NOT NULL, contact_name TEXT NOT NULL, email TEXT NOT NULL, quotation TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('new','contacted','closed')), notice_status TEXT NOT NULL DEFAULT 'pending')")
         execute(c,"CREATE TABLE IF NOT EXISTS commercial_orders (reference TEXT PRIMARY KEY, request_reference TEXT UNIQUE NOT NULL REFERENCES commercial_requests(reference), created_at BIGINT NOT NULL, snapshot TEXT NOT NULL, total BIGINT NOT NULL, status TEXT NOT NULL CHECK(status IN ('confirmed','completed','cancelled')), tax BIGINT NOT NULL, delivery BIGINT NOT NULL)")
         instant_checkout.init(c,execute)
+        business_ops.init(c,execute)
         # Every listed product is approved for made-to-order sales by the owner.
         # Keep any subsequent product-specific changes made in the dashboard.
         for pid in BY_ID:
@@ -400,7 +404,7 @@ def order_details(c,r):
     received=sum(p[2] for p in payments)
     paid=received-refunded
     notice=execute(c,'SELECT status FROM order_notices WHERE order_reference=? ORDER BY created_at DESC,reference DESC LIMIT 1',(r[0],)).fetchone()
-    return {'reference':r[0],'request_reference':r[1],'created_at':r[2],**json.loads(r[3]),'total':r[4],'status':r[5],'tax':r[6],'delivery':r[7],'notice_status':notice[0] if notice else 'not_sent','paid':paid,'received':received,'refunded':refunded,'balance':0 if r[5]=='cancelled' else r[4]-paid,'refunds':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3],'reason':p[4]} for p in refunds],'payments':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3]} for p in payments]}
+    return {'reference':r[0],'request_reference':r[1],'created_at':r[2],**json.loads(r[3]),'total':r[4],'status':r[5],'tax':r[6],'delivery':r[7],'production':business_ops.progress(c,execute,r[0]),'notice_status':notice[0] if notice else 'not_sent','paid':paid,'received':received,'refunded':refunded,'balance':0 if r[5]=='cancelled' else r[4]-paid,'refunds':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3],'reason':p[4]} for p in refunds],'payments':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3]} for p in payments]}
 def stripe_pending(c,ref):
     return instant_checkout.is_reserved(c,execute,ref) or bool(execute(c,"SELECT session_id FROM stripe_live_sessions WHERE order_reference=? AND status='pending'",(ref,)).fetchone())
 def settle_live_session(c,sid):
@@ -594,6 +598,28 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as c:rates=custom_quote.list_rates(c,execute)
                 return self.send(200,{'currency':'CAD','materials':rates if owner else [r for r in rates if r['is_extra']], 'usage_rates':custom_quote.usage_rates(rates)})
             except Exception:return self.send(503,{'error':'Material prices unavailable'})
+        if path in ('/api/owner/finances','/api/owner/custom-estimate-pdf','/api/customer/custom-estimate-pdf'):
+            owner=path.startswith('/api/owner/')
+            if owner and not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            try:
+                with db() as c:
+                    if path.endswith('/finances'):return self.send(200,business_ops.finances(c,execute))
+                    ref=parse_qs(urlsplit(self.path).query).get('reference',[''])[0]
+                    uid=None if owner else self.pilot_customer_id(c)
+                    if not owner and not uid:return self.send(401,{'error':'Sign in required'})
+                    row=execute(c,"SELECT project,estimate FROM custom_quote_history WHERE reference=? AND event='estimated'"+('' if owner else ' AND customer_id=?'),(ref,) if owner else (ref,uid)).fetchone()
+                    if not row:return self.send(404,{'error':'Estimate not found'})
+                from quote_pdf import render_custom_pdf
+                return self.send(200,render_custom_pdf(ref,json.loads(row[0]),json.loads(row[1])),'application/pdf')
+            except Exception:return self.send(503,{'error':'Record unavailable'})
+        if path=='/api/customer/custom-estimates':
+            try:
+                with db() as c:
+                    uid=self.pilot_customer_id(c)
+                    if not uid:return self.send(401,{'error':'Sign in required'})
+                    rows=execute(c,"SELECT reference,created_at,project,estimate FROM custom_quote_history WHERE customer_id=? AND event='estimated' ORDER BY created_at DESC LIMIT 100",(uid,)).fetchall()
+                return self.send(200,{'estimates':[dict(reference=r[0],created_at=r[1],project=json.loads(r[2]),total=json.loads(r[3])['grand_total_cents']) for r in rows]})
+            except Exception:return self.send(503,{'error':'Estimate history unavailable'})
         if path=='/api/owner/custom-quote-history':
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
             try:
@@ -804,6 +830,20 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(404,{'error':'Not found'})
     def do_POST(self):
         path=urlsplit(self.path).path
+        if path in ('/api/owner/expense','/api/owner/production'):
+            if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=2048:raise ValueError('Invalid request')
+                data=json.loads(self.rfile.read(length))
+                with db() as c:
+                    if path.endswith('/expense'):business_ops.expense(c,execute,data)
+                    else:business_ops.set_progress(c,execute,data)
+                return self.send(200,{'ok':True})
+            except (ValueError,TypeError):return self.send(400,{'error':'Invalid operation'})
+            except Exception:return self.send(503,{'error':'Unable to save the record'})
         if path=='/api/owner/material-prices':
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
@@ -846,15 +886,21 @@ class Handler(BaseHTTPRequestHandler):
                                 result=design_templates.estimate(data,rates)
                             else:
                                 required={'kind','width','height','depth','sections','quantity','complexity'}
-                                if not required<=set(data) or set(data)-required-{'extra_id','extra_quantity','plan_confirmed','reference_photo_attached','photo_reference_only','usage','paintable_sqft','labor_hours'}:raise ValueError('Invalid request')
+                                if not required<=set(data) or set(data)-required-{'extra_id','extra_quantity','plan_confirmed','reference_photo_attached','photo_reference_only','usage','paintable_sqft','labor_hours','finish','opening_width'}:raise ValueError('Invalid request')
                                 result=custom_quote.make_estimate(data,rates)
                             reference=quote_history.record(c,execute,data,'estimated',uid,result)
                             result['reference']=reference
+                            quote_history.enqueue(c,execute,reference)
                             response_status=200
                         except (ValueError,TypeError,KeyError) as e:
                             quote_history.record(c,execute,data,'needs_review',uid)
                             result={'error':str(e)}
                             response_status=400
+                if response_status==200 and 'rows' in result:
+                    import base64
+                    from quote_pdf import render_custom_pdf
+                    try:result['pdf_base64']=base64.b64encode(render_custom_pdf(reference,quote_history.project(data),result)).decode('ascii')
+                    except Exception:pass
                 return self.send(response_status,result)
             except (ValueError,TypeError):return self.send(400,{'error':'Invalid request'})
             except Exception:return self.send(503,{'error':'Unable to save or calculate this design. Please try again.'})
@@ -1316,6 +1362,19 @@ if __name__=='__main__':
             except Exception:print('Instant checkout reconciliation unavailable.',flush=True)
             time.sleep(90)
     Thread(target=reconcile_pickups,daemon=True).start()
+    def maintenance():
+        while True:
+            try:supplier_verify.refresh(sys.modules[__name__])
+            except Exception:print('Supplier checks unavailable',flush=True)
+            time.sleep(3600)
+    def quote_notices():
+        while True:
+            try:quote_history.deliver(sys.modules[__name__])
+            except Exception:print('Custom quote notices unavailable',flush=True)
+            time.sleep(60)
+    if not LOCAL:
+        Thread(target=maintenance,daemon=True).start()
+        Thread(target=quote_notices,daemon=True).start()
 
     def pilot_recovery_check():
         # One explicitly requested recovery attempt per configured nonce, without logging email or tokens.
