@@ -77,14 +77,40 @@ class AutoTemplateTests(unittest.TestCase):
             server=app.ThreadingHTTPServer(('127.0.0.1',0),app.Handler)
             thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
             host='127.0.0.1:'+str(server.server_port)
-            def call(data,origin=True):
-                req=urllib.request.Request('http://'+host+'/api/custom-design/template-estimate',data=json.dumps(data).encode(),headers={'Content-Type':'application/json','Origin':'https://'+host if origin else 'https://example.com'})
+            def call(data,origin=True,path='/api/custom-design/template-estimate'):
+                req=urllib.request.Request('http://'+host+path,data=json.dumps(data).encode(),headers={'Content-Type':'application/json','Origin':'https://'+host if origin else 'https://example.com'})
                 try:
                     with urllib.request.urlopen(req,timeout=5) as r:return r.status,json.load(r)
                 except urllib.error.HTTPError as e:return e.code,json.load(e)
             try:
-                self.assertEqual(call(sample())[0],200)
+                code,out=call(sample());self.assertEqual(code,200);ref=out['reference']
                 self.assertEqual(call(sample(kind='arch',width=96,height=120))[0],200)
                 self.assertEqual(call(sample(kind='learning_tower'))[0],400)
                 self.assertEqual(call(sample(),False)[0],403)
+                self.assertEqual(call(dict(sample(),event='estimate_email_opened',estimate_reference=ref),path='/api/custom-design/history-event')[0],200)
+                self.assertEqual(call(dict(sample(),event='review_email_opened'),path='/api/custom-design/history-event')[0],200)
+                def history(token=None):
+                    req=urllib.request.Request('http://'+host+'/api/owner/custom-quote-history',headers={'Authorization':'Bearer '+token} if token else {})
+                    try:
+                        with urllib.request.urlopen(req,timeout=5) as r:return r.status,json.load(r)
+                    except urllib.error.HTTPError as e:return e.code,json.load(e)
+                self.assertEqual(history()[0],403)
+                with patch.dict('os.environ',{'OWNER_DASHBOARD_TOKEN':'x'*40}):
+                    status,report=history('x'*40)
+                    self.assertEqual(status,200)
+                    self.assertEqual(report['total'],5)
+                    saved=next(r for r in report['records'] if r['reference']==ref)
+                    self.assertEqual(saved['estimate']['total_cents'],out['total_cents'])
+                    self.assertIsNone(saved['customer_email'])
+                    self.assertEqual(sum(r['event']=='needs_review' for r in report['records']),1)
+                    self.assertTrue(any(r['estimate_reference']==ref for r in report['records']))
+                with app.db() as c:
+                    import quote_history
+                    app.execute(c,'INSERT INTO customers VALUES (?,?,?,?)',('test-user','customer@example.invalid','not-a-real-hash',1))
+                    r=quote_history.record(c,app.execute,dict(sample(),private_input='do not save',photo='not saved'),'estimated','test-user',out)
+                    saved=next(x for x in quote_history.report(c,app.execute)['records'] if x['reference']==r)
+                    self.assertEqual(saved['customer_email'],'customer@example.invalid')
+                    self.assertNotIn('private_input',saved['project'])
+                    self.assertNotIn('photo',saved['project'])
+
             finally:server.shutdown();server.server_close();thread.join()

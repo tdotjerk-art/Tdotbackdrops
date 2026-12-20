@@ -6,6 +6,7 @@ import stripe_live
 import instant_checkout
 import custom_quote
 import design_templates
+import quote_history
 import sys
 import visitor_analytics
 from http.cookies import SimpleCookie
@@ -64,6 +65,7 @@ def init():
         execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
         init_inventory(c)
         accounts.init_accounts(c,execute)
+        quote_history.init(c,execute)
         execute(c,'CREATE TABLE IF NOT EXISTS delivery_zones (prefix TEXT PRIMARY KEY, label TEXT NOT NULL, sale_fee INTEGER NOT NULL CHECK(sale_fee>=0), rental_fee INTEGER NOT NULL CHECK(rental_fee>=0), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))')
         execute(c,"CREATE TABLE IF NOT EXISTS commercial_requests (reference TEXT PRIMARY KEY, request_key TEXT UNIQUE NOT NULL, created_at BIGINT NOT NULL, contact_name TEXT NOT NULL, email TEXT NOT NULL, quotation TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('new','contacted','closed')), notice_status TEXT NOT NULL DEFAULT 'pending')")
         execute(c,"CREATE TABLE IF NOT EXISTS commercial_orders (reference TEXT PRIMARY KEY, request_reference TEXT UNIQUE NOT NULL REFERENCES commercial_requests(reference), created_at BIGINT NOT NULL, snapshot TEXT NOT NULL, total BIGINT NOT NULL, status TEXT NOT NULL CHECK(status IN ('confirmed','completed','cancelled')), tax BIGINT NOT NULL, delivery BIGINT NOT NULL)")
@@ -579,6 +581,14 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as c:rates=custom_quote.list_rates(c,execute)
                 return self.send(200,{'currency':'CAD','materials':rates if owner else [r for r in rates if r['is_extra']], 'usage_rates':custom_quote.usage_rates(rates)})
             except Exception:return self.send(503,{'error':'Material prices unavailable'})
+        if path=='/api/owner/custom-quote-history':
+            if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            try:
+                offset=int(parse_qs(urlsplit(self.path).query).get('offset',['0'])[0])
+                with db() as c:result=quote_history.report(c,execute,offset)
+                return self.send(200,result)
+            except ValueError:return self.send(400,{'error':'Invalid page'})
+            except Exception:return self.send(503,{'error':'Quote history unavailable'})
         if path=='/api/owner/analytics':
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
             try:
@@ -786,31 +796,48 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200,{'ok':True})
             except (ValueError,TypeError):return self.send(400,{'error':'Invalid material or price. Check the fields and try again.'})
             except Exception:return self.send(503,{'error':'Unable to save material price'})
-        if path=='/api/custom-design/template-estimate':
+        if path in ('/api/custom-design/template-estimate','/api/custom-design/estimate','/api/custom-design/history-event'):
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
             if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            with MUTEX:
+                now=time.monotonic()
+                recent=[t for t in RATE.get('custom-quote-history',[]) if now-t<60]
+                if len(recent)>=120:return self.send(429,{'error':'Too many requests. Try again shortly.'})
+                RATE['custom-quote-history']=recent+[now]
             try:
                 length=int(self.headers.get('Content-Length','0'))
                 if not 0<length<=2048:return self.send(413,{'error':'Invalid request size'})
                 data=json.loads(self.rfile.read(length))
-                with db() as c:rates=custom_quote.list_rates(c,execute)
-                return self.send(200,design_templates.estimate(data,rates))
-            except (ValueError,TypeError,KeyError) as e:return self.send(400,{'error':str(e)})
-            except Exception:return self.send(503,{'error':'Unable to calculate this design. Request review.'})
-        if path=='/api/custom-design/estimate':
-            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
-            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
-            try:
-                length=int(self.headers.get('Content-Length','0'))
-                if not 0<length<=2048:return self.send(413,{'error':'Invalid request size'})
-                data=json.loads(self.rfile.read(length))
-                required={'kind','width','height','depth','sections','quantity','complexity'}
-                if not isinstance(data,dict) or not required<=set(data) or set(data)-required-{'extra_id','extra_quantity','plan_confirmed','reference_photo_attached','photo_reference_only','usage','paintable_sqft','labor_hours'}:raise ValueError('Invalid request')
-                with db() as c:rates=custom_quote.list_rates(c,execute)
-                return self.send(200,custom_quote.make_estimate(data,rates))
-            except ValueError as e:return self.send(400,{'error':str(e)})
-            except (TypeError,KeyError):return self.send(400,{'error':'Invalid estimate details. Check the material quantities and try again.'})
-            except Exception:return self.send(503,{'error':'Custom quote service unavailable'})
+                if not isinstance(data,dict):return self.send(400,{'error':'Invalid request'})
+                with db() as c:
+                    email=accounts.session_customer(c,execute,self.customer_token())
+                    customer=execute(c,'SELECT id FROM customers WHERE email=?',(email,)).fetchone() if email else None
+                    uid=customer[0] if customer else None
+                    if path.endswith('/history-event'):
+                        event=data.get('event')
+                        if event not in ('review_email_opened','estimate_email_opened','copied'):return self.send(400,{'error':'Invalid event'})
+                        reference=quote_history.record(c,execute,data,event,uid)
+                        result={'ok':True,'reference':reference}
+                        response_status=200
+                    else:
+                        try:
+                            rates=custom_quote.list_rates(c,execute)
+                            if path.endswith('/template-estimate'):
+                                result=design_templates.estimate(data,rates)
+                            else:
+                                required={'kind','width','height','depth','sections','quantity','complexity'}
+                                if not required<=set(data) or set(data)-required-{'extra_id','extra_quantity','plan_confirmed','reference_photo_attached','photo_reference_only','usage','paintable_sqft','labor_hours'}:raise ValueError('Invalid request')
+                                result=custom_quote.make_estimate(data,rates)
+                            reference=quote_history.record(c,execute,data,'estimated',uid,result)
+                            result['reference']=reference
+                            response_status=200
+                        except (ValueError,TypeError,KeyError) as e:
+                            quote_history.record(c,execute,data,'needs_review',uid)
+                            result={'error':str(e)}
+                            response_status=400
+                return self.send(response_status,result)
+            except (ValueError,TypeError):return self.send(400,{'error':'Invalid request'})
+            except Exception:return self.send(503,{'error':'Unable to save or calculate this design. Please try again.'})
         if path=='/api/stripe/live-webhook':
             if not stripe_live.enabled() or not os.environ.get('STRIPE_LIVE_WEBHOOK_SECRET','').startswith('whsec_'):return self.send(503,{'error':'Webhook unavailable'})
             try:
