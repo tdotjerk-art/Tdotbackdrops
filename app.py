@@ -15,7 +15,7 @@ from io import BytesIO
 from functools import lru_cache
 from PIL import Image, ImageOps
 from pathlib import Path
-from datetime import date
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 from contextlib import contextmanager
@@ -156,6 +156,15 @@ def init_inventory(c):
 def available_inventory(c,day):
     rows=execute(c,'SELECT i.product_id,i.quantity-COALESCE(SUM(a.quantity),0) FROM rental_inventory i LEFT JOIN rental_allocations a ON a.product_id=i.product_id AND a.event_date=? GROUP BY i.product_id,i.quantity',(day,)).fetchall()
     return {pid:max(0,int(qty)) for pid,qty in rows}
+def monthly_availability(c,month):
+    first=date.fromisoformat(month+'-01')
+    if first.strftime('%Y-%m')!=month or first<date.today().replace(day=1) or first>date.today()+timedelta(days=730):raise ValueError('Choose a month within the next two years')
+    next_month=(first.replace(day=28)+timedelta(days=4)).replace(day=1)
+    stock=dict(execute(c,'SELECT product_id,quantity FROM rental_inventory').fetchall())
+    rows=execute(c,'SELECT event_date,product_id,SUM(quantity) FROM rental_allocations WHERE event_date>=? AND event_date<? GROUP BY event_date,product_id',(first.isoformat(),next_month.isoformat())).fetchall()
+    used={(day,pid):qty for day,pid,qty in rows}
+    return {day.isoformat():{pid:max(0,qty-used.get((day.isoformat(),pid),0)) for pid,qty in stock.items()} for day in (first+timedelta(days=n) for n in range((next_month-first).days)) if day>=date.today()}
+
 def allocate_rental(c,data):
     # Internal transaction only; never exposed to anonymous visitors.
     result=quote(data)
@@ -300,7 +309,7 @@ def pickup_preference(data,method):
     if method!='pickup' or len(day)!=10 or date.fromisoformat(day)<date.today() or window not in ('morning','afternoon','evening'):raise ValueError('Invalid pickup preference')
     return {'date':day,'window':window}
 def commercial_request(c,data):
-    if not isinstance(data,dict) or set(data)-{'name','email','consent','request_key','quotation','pickup_date','pickup_window','payment_preference'} or not {'name','email','consent','request_key','quotation'}<=set(data):raise ValueError('Invalid request')
+    if not isinstance(data,dict) or set(data)-{'name','email','consent','request_key','quotation','pickup_date','pickup_window','payment_preference','delivery_address'} or not {'name','email','consent','request_key','quotation'}<=set(data):raise ValueError('Invalid request')
     name=data['name'];key=data['request_key']
     if not isinstance(name,str) or not 1<=len(name.strip())<=100 or any(ord(ch)<32 for ch in name):raise ValueError('Enter your name')
     if data['consent'] is not True:raise ValueError('Consent required')
@@ -308,6 +317,10 @@ def commercial_request(c,data):
     email=accounts.normalize_email(data['email'])
     q=quote(data['quotation'],current_products(c))
     f=q['fulfilment'];q['fulfilment']=delivery_price(c,f['method'],f['postal_code'] or '',q['mode'])
+    if f['method']=='delivery' and 'delivery_address' in data:
+        address=data['delivery_address']
+        if not isinstance(address,str) or not 8<=len(address.strip())<=220 or any(ord(ch)<32 for ch in address):raise ValueError('Enter the full delivery street address and city.')
+        q['fulfilment']['address']=address.strip()
     pickup=pickup_preference(data,f['method'])
     if pickup and q['mode']=='rental' and pickup['date']>q['event_date']:raise ValueError('Pickup cannot follow event date')
     q['pickup_preference']=pickup
@@ -742,13 +755,20 @@ class Handler(BaseHTTPRequestHandler):
                     paused=instant_checkout.paused_products(c,execute)
                 for pid in paused:
                     stock.pop(pid,None)
-                return self.send(200,{'enabled':bool(stock or made),'stock':stock,'made_to_order':made,'paused':paused,'terms':instant_checkout.terms(),'tax_bps':instant_checkout.tax_bps()})
+                return self.send(200,{'enabled':bool(stock or made),'stock':stock,'made_to_order':made,'paused':paused,'terms':instant_checkout.terms(),'tax_bps':instant_checkout.tax_bps(),'extended':instant_checkout.extended_rules()})
             except Exception:return self.send(503,{'enabled':False})
         if path=='/api/catalogue':
             try:
                 with db() as c: priced=current_products(c)
                 return self.send(200,{'products':priced,'colours':COLOURS,'currency':'CAD','test_only':True,'payments_enabled':False,'card_after_confirmation':storefront_card_available()})
             except Exception: return self.send(503,{'error':'Catalogue unavailable'})
+        if path=='/api/availability/month':
+            try:
+                month=parse_qs(urlsplit(self.path).query).get('month',[''])[0]
+                with db() as c:days=monthly_availability(c,month)
+                return self.send(200,{'month':month,'days':days})
+            except ValueError:return self.send(400,{'error':'Invalid month'})
+            except Exception:return self.send(503,{'error':'Availability unavailable'})
         if path=='/api/availability':
             try:
                 day=parse_qs(urlsplit(self.path).query).get('date',[''])[0]
@@ -756,7 +776,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError: return self.send(400,{'error':'Choose a valid upcoming date'})
             try:
                 with db() as c: stock=available_inventory(c,day)
-                return self.send(200,{'date':day,'stock':stock,'booking_enabled':False,'configured':bool(stock)})
+                return self.send(200,{'date':day,'stock':stock,'booking_enabled':instant_checkout.enabled() and instant_checkout.extended_rules()['rental'],'configured':bool(stock)})
             except Exception: return self.send(503,{'error':'Availability unavailable'})
         if path=='/health':
             try:

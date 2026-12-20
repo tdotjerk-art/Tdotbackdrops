@@ -39,7 +39,7 @@ def source_details(key, cents):
     status = "supplier listed" if cents == listed else ("budget above supplier listing" if cents > listed else "owner-set below supplier listing; review")
     return {"supplier":supplier, "source_url":url, "listed_cents":listed,
             "checked_on":"2026-12-19", "price_status":status}
-CATEGORIES = ("arch", "layered_arch", "panel", "plinth", "bar", "cubby")
+CATEGORIES = ("arch", "open_arch", "layered_arch", "panel", "plinth", "bar", "cubby")
 LEVELS = ("simple", "detailed")
 def init(c, execute):
     execute(c, """CREATE TABLE IF NOT EXISTS custom_design_rates (

@@ -4,7 +4,7 @@ import math
 import secrets
 import time
 
-KINDS={'arch','panel','plinth','bar','cubby','layered_arch','learning_tower','other'}
+KINDS={'arch','open_arch','panel','plinth','bar','cubby','layered_arch','learning_tower','other'}
 EVENTS={'estimated','needs_review','review_email_opened','estimate_email_opened','copied'}
 
 def init(c,execute):
@@ -18,10 +18,10 @@ def project(data):
     for key,allowed in [('kind',KINDS),('complexity',{'simple','detailed'}),('finish',{'raw','white','custom'})]:
         v=data.get(key)
         if isinstance(v,str) and v in allowed:out[key]=v
-    for key in ('width','height','depth','quantity','sections'):
+    for key in ('width','height','depth','quantity','sections','opening_width'):
         v=data.get(key)
         if type(v) in (float,int) and 0<v<=1e15 and math.isfinite(v):out[key]=v
-    if out.get('kind') in ('arch','panel'):out.pop('depth',None)
+    if out.get('kind') in ('arch','open_arch','panel'):out.pop('depth',None)
     if out.get('kind')!='cubby':out.pop('sections',None)
     return out
 

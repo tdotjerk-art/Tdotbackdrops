@@ -236,7 +236,7 @@ function render(){
 }
 function renderFeaturedRainbow(){const p=products.find(p=>p.id==='BP03'),root=el('rainbow-prices');if(!p||!root)return;root.replaceChildren(node('strong',money(p.sale)+' purchase · '+money(p.rental)+'/day'),node('p','7 ft high × 4 ft wide · Standard white'),quoteButton([p.id],'Add rainbow arch to cart'));const b=node('button','Preview size and colour','outline-action');b.type='button';b.onclick=()=>{previewActive.add(familyKey(p));showCatalogueDetails(p.name,[p])};root.append(b);}
 function colourPicker(id,mode){const wrap=node('div','','colour-picker');const selected=chosenColours.get(id)||'001';const choices=mode==='rental'?colours.slice(0,6):colours;const current=choices.find(c=>c[0]===selected)||choices[0];if(!current)return wrap;chosenColours.set(id,current[0]);const disclosure=node('details','','colour-disclosure');disclosure.append(node('summary','Change colour — '+current.join(' · ')+(current[0]!=='001'?' ('+extraLabel(current[0],mode)+'/unit)':'')));const grid=node('div','','colour-grid');for(const [code,name,hex] of choices){const b=node('button',code+' · '+name+' · '+hex+(code!=='001'?' ('+extraLabel(code,mode)+'/unit)':''),'colour-choice');b.type='button';b.setAttribute('aria-pressed',String(code===current[0]));const sw=node('span','','swatch swatch-'+code);b.prepend(sw);b.onclick=()=>{chosenColours.set(id,code);const p=products.find(x=>x.id===id);if(p){selectedSizes.set(familyKey(p),id);previewActive.add(familyKey(p))}renderCart()};grid.append(b)}disclosure.append(grid);wrap.append(disclosure);return wrap;}
-function renderCart(){syncProductColours();const mode=el('mode').value;el('dateWrap').hidden=mode!=='rental';el('date').required=mode==='rental';el('items').replaceChildren();let total=0,count=0;for(const [id,q] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const picker=colourPicker(id,mode);const code=chosenColours.get(id)||'001';const unit=p[mode]+colourExtra(code,mode);total+=unit*q;count+=q;const l=node('div','','line'),qty=node('input');qty.type='number';qty.min=1;qty.max=mode==='rental'?20:99999999;qty.value=q;qty.setAttribute('aria-label','Quantity for '+p.name);qty.onchange=()=>{cart.set(id,Math.max(1,Math.min(Number(qty.max),Math.trunc(Number(qty.value)||1))));renderCart()};const rm=node('button','Remove');rm.onclick=()=>{cart.delete(id);renderCart()};l.append(node('span',p.name+' — '+money(unit)),qty,rm,picker);if(hasDesign(eventDesigns.get(id))){const design=node('div','','cart-design');design.append(node('p',designSummary(eventDesigns.get(id))+' — inspiration only (not included in your order).'));const edit=node('button','Edit event design','outline-action');edit.type='button';edit.onclick=()=>{selectedSizes.set(familyKey(p),p.id);showCatalogueDetails(p.name,products.filter(x=>familyKey(x)===familyKey(p)),true)};design.append(edit);l.append(design)}el('items').append(l)}const savings=trioDiscount(mode,cart);total-=savings;el('count').textContent=count;el('total').textContent=(savings?'Package savings: '+money(savings)+' · ':'')+'Equipment subtotal: '+money(total);const deposits=el('rentalDepositEstimate');deposits.hidden=mode!=='rental'||!count;deposits.textContent='Estimated rental reservation deposit (50% of equipment subtotal): '+money(Math.ceil(total/2))+' · Refundable damage deposit: from $100.00, separate from rental price. Final deposits, tax and delivery confirmed before payment.';el('submit').disabled=!cart.size;el('request-section').hidden=!cart.size;syncOrderButton();syncQuoteButtons();syncProductColours();}
+function renderCart(){syncProductColours();const mode=el('mode').value;el('dateWrap').hidden=mode!=='rental';el('date').required=mode==='rental';el('items').replaceChildren();let total=0,count=0;for(const [id,q] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const picker=colourPicker(id,mode);const code=chosenColours.get(id)||'001';const unit=p[mode]+colourExtra(code,mode);total+=unit*q;count+=q;const l=node('div','','line'),qty=node('input');qty.type='number';qty.min=1;qty.max=mode==='rental'?20:99999999;qty.value=q;qty.setAttribute('aria-label','Quantity for '+p.name);qty.onchange=()=>{cart.set(id,Math.max(1,Math.min(Number(qty.max),Math.trunc(Number(qty.value)||1))));renderCart()};const rm=node('button','Remove');rm.onclick=()=>{cart.delete(id);renderCart()};l.append(node('span',p.name+' — '+money(unit)),qty,rm,picker);if(hasDesign(eventDesigns.get(id))){const design=node('div','','cart-design');design.append(node('p',designSummary(eventDesigns.get(id))+' — inspiration only (not included in your order).'));const edit=node('button','Edit event design','outline-action');edit.type='button';edit.onclick=()=>{selectedSizes.set(familyKey(p),p.id);showCatalogueDetails(p.name,products.filter(x=>familyKey(x)===familyKey(p)),true)};design.append(edit);l.append(design)}el('items').append(l)}const savings=trioDiscount(mode,cart);total-=savings;el('count').textContent=count;el('total').textContent=(savings?'Package savings: '+money(savings)+' · ':'')+'Equipment subtotal: '+money(total);const deposits=el('rentalDepositEstimate');deposits.hidden=mode!=='rental'||!count;deposits.textContent='Automatic rental checkout: full rental price plus refundable damage deposit '+money(count*10000)+' ($100 per item), with tax and any delivery displayed before payment.';el('submit').disabled=!cart.size;el('request-section').hidden=!cart.size;syncOrderButton();syncQuoteButtons();syncProductColours();}
 el('category').onchange=render;el('mode').onchange=renderCart;
 el('submit').onclick=()=>{if(!cart.size)return;el('request-section').scrollIntoView({behavior:'smooth',block:'start'});el('commercial-form').elements.name.focus({preventScroll:true})};
 fetch('/api/catalogue').then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{products=d.products;colours=d.colours||[];if(d.card_after_confirmation){const methods=el('commercial-form').elements.payment_preference;const card=node('option','Credit or debit card after confirmation');card.value='card';methods.append(card);el('checkout-payment-guidance').hidden=false}for(const cat of new Set(products.map(p=>p.category))){const o=node('option',cat);o.value=cat;el('category').append(o)}restoreReorder();render();renderFeaturedRainbow();renderCart();renderPackages()}).catch(()=>{el('products').textContent='Catalogue unavailable. Refresh to retry.'});
@@ -347,7 +347,7 @@ function initEventPlanner(){
  if(value&&!/^[ABCEGHJ-NPRSTVXY][0-9][ABCEGHJ-NPRSTV-Z][0-9][ABCEGHJ-NPRSTV-Z][0-9]$/.test(value)){result.textContent='Enter a valid Canadian postal code or leave it blank for Grab & Go.';return;}
  el('mode').value='rental';el('date').value=dateInput.value;if(value){el('fulfilment').value='delivery';el('deliveryPostal').value=value;syncFulfilment()}renderCart();
  result.textContent='Event date added to your cart. '+(value?'Delivery to '+value.slice(0,3)+' '+value.slice(3)+' requires delivery confirmation. ':'Pickup requested. ')+'Checking inventory…';
- const day=dateInput.value;try{const r=await fetch('/api/availability?date='+encodeURIComponent(day));if(!r.ok)throw Error();const d=await r.json();if(dateInput.value!==day)return;const summary=Array.from(cart,([id,q])=>{const p=products.find(x=>x.id===id);return (p?.name||id)+': '+(Object.hasOwn(d.stock,id)?(d.stock[id]>=q?'quantity available in inventory':'insufficient stock'):'stock not configured')});result.textContent=(summary.length?summary.join(' · '):'Add items to your cart to check individual stock.')+' — No reservation made. Colour, delivery and availability require final confirmation.';}catch{result.textContent='Inventory check unavailable. No reservation made.';}
+ const day=dateInput.value;try{const r=await fetch('/api/availability?date='+encodeURIComponent(day));if(!r.ok)throw Error();const d=await r.json();if(dateInput.value!==day)return;const summary=Array.from(cart,([id,q])=>{const p=products.find(x=>x.id===id);return (p?.name||id)+': '+(Object.hasOwn(d.stock,id)?(d.stock[id]>=q?'quantity available in inventory':'insufficient stock'):'stock not configured')});result.textContent=(summary.length?summary.join(' · '):'Add items to your cart to check individual stock.')+' — No reservation made. Stock is rechecked and held when you proceed to eligible automatic checkout.';}catch{result.textContent='Inventory check unavailable. No reservation made.';}
  };
  const file=el('design-inspiration');file.onchange=()=>{const f=file.files[0];const out=el('inspiration-status');if(!f){out.textContent='';return}if(!['image/jpeg','image/png','image/webp'].includes(f.type)||f.size>10*1024*1024){file.value='';out.textContent='Choose a JPG, PNG or WebP image under 10 MB.';return}out.textContent='Selected locally: '+f.name+'. This image has not been uploaded or sent.'};
 }
@@ -364,12 +364,27 @@ function initRentalCalendar(){
  const panel=node('div','','rental-calendar');panel.setAttribute('aria-label','Rental calendar');
  const controls=node('div','','calendar-controls'),prev=node('button','Previous'),next=node('button','Next'),title=node('strong');
  prev.type=next.type='button';title.setAttribute('aria-live','polite');controls.append(prev,title,next);
- const grid=node('div','','calendar-grid'),hint=node('p','Select a date to check the stock of items in your cart. Dates are not confirmed bookings.','calendar-hint');
+ const grid=node('div','','calendar-grid'),hint=node('p','Select a date to check the stock of items in your cart. Dates are not confirmed bookings until payment succeeds.','calendar-hint');
  panel.append(controls,grid,hint);input.closest('label').after(panel);
  const apply=el('planner-apply');apply.textContent='Check availability and update cart';
- const intro=el('event-planner').querySelector('p');intro.textContent='Choose your event date, add equipment to your cart and check configured inventory. All reservations require separate confirmation.';
- let checkedVersion=0;
+ const intro=el('event-planner').querySelector('p');intro.textContent='Choose your event date, add equipment to your cart and check configured inventory. Eligible in-stock white equipment can be booked online.';
+ let checkedVersion=0,monthVersion=0;
  function invalidate(){checkedVersion++;result.textContent='Availability not checked for the current selection. Select Check availability to update.'}
+ async function colourDays(){
+  const version=++monthVersion,monthKey=iso(month).slice(0,7);
+  if(!cart.size)return;
+  try{
+   const r=await fetch('/api/availability/month?month='+encodeURIComponent(monthKey));if(!r.ok)throw Error();
+   const d=await r.json();if(version!==monthVersion)return;
+   for(const b of grid.querySelectorAll('[data-rental-day]')){
+    const stock=d.days[b.dataset.rentalDay];if(!stock||b.disabled)continue;
+    const items=[...cart],known=items.every(([id])=>Object.hasOwn(stock,id)),available=known&&items.every(([id,qty])=>stock[id]>=qty);
+    const label=!known?'stock not configured':available?'stock available':'insufficient stock';
+    b.textContent=b.dataset.rentalDay.slice(-2)+' '+(!known?'?':available?'✓':'×');
+    b.title=label;b.setAttribute('aria-label',b.dataset.rentalDay+' — '+label);
+   }
+  }catch{if(version===monthVersion)hint.textContent='Calendar stock could not be checked. Select a date to retry.';}
+ }
  function draw(){
   title.textContent=new Intl.DateTimeFormat('en-CA',{month:'long',year:'numeric'}).format(month);
   prev.disabled=iso(month).slice(0,7)<=today().slice(0,7);
@@ -379,9 +394,10 @@ function initRentalCalendar(){
   const days=new Date(month.getFullYear(),month.getMonth()+1,0,12).getDate();
   for(let i=1;i<=days;i++){
    const d=new Date(month.getFullYear(),month.getMonth(),i,12),value=iso(d),b=node('button',String(i),'calendar-day');
-   b.type='button';b.disabled=value<today();b.setAttribute('aria-label',new Intl.DateTimeFormat('en-CA',{dateStyle:'full'}).format(d));b.setAttribute('aria-pressed',String(value===input.value));
+   b.type='button';b.dataset.rentalDay=value;b.disabled=value<today();b.setAttribute('aria-label',new Intl.DateTimeFormat('en-CA',{dateStyle:'full'}).format(d));b.setAttribute('aria-pressed',String(value===input.value));
    b.onclick=()=>{input.value=value;cartDate.value=value;el('mode').value='rental';renderCart();draw();apply.click();};grid.append(b);
   }
+  hint.textContent='✓ available · × insufficient stock · ? stock not configured. Availability is rechecked before booking.';colourDays();
  }
  prev.onclick=()=>{if(!prev.disabled){month=new Date(month.getFullYear(),month.getMonth()-1,1,12);draw()}};
  next.onclick=()=>{month=new Date(month.getFullYear(),month.getMonth()+1,1,12);draw()};
@@ -396,7 +412,7 @@ function initRentalCalendar(){
   if(version!==checkedVersion||selected!==input.value||signature!==JSON.stringify(Array.from(cart)))invalidate();
  };
  let previous=JSON.stringify(Array.from(cart));
- const observer=new MutationObserver(()=>{const current=JSON.stringify(Array.from(cart));if(current!==previous){previous=current;invalidate()}});
+ const observer=new MutationObserver(()=>{const current=JSON.stringify(Array.from(cart));if(current!==previous){previous=current;invalidate();draw()}});
  observer.observe(el('items'),{childList:true});
  el('mode').addEventListener('change',invalidate);
  draw();
@@ -410,7 +426,7 @@ function restoreReorder(){
 let deliveryVersion=0;
 async function syncFulfilment(){
  const v=++deliveryVersion,method=el('fulfilment').value,postal=el('deliveryPostal').value,mode=el('mode').value;
- el('postalWrap').hidden=method!=='delivery';el('pickupPrefs').hidden=method!=='pickup';
+ el('postalWrap').hidden=method!=='delivery';el('addressWrap').hidden=method!=='delivery';el('pickupPrefs').hidden=method!=='pickup';
  const out=el('fulfilmentNote');out.textContent=method==='pickup'?'Grab & Go selected — free. Location and time require confirmation.':method==='delivery'?'Enter your postal code for an estimated delivery fee.':'Delivery charges are not included.';
  if(method!=='delivery'||postal.replace(/\s/g,'').length!==6)return;
  try{const r=await fetch('/api/delivery-estimate?mode='+encodeURIComponent(mode)+'&postal='+encodeURIComponent(postal));const d=await r.json();if(v!==deliveryVersion)return;out.textContent=!r.ok?d.error:d.delivery_fee===null?(d.distance_km!=null?d.distance_km+' km — contact us to arrange delivery.':'Delivery fee requires confirmation.'):'Estimated delivery fee: '+money(d.delivery_fee)+' · '+(d.distance_km!=null?d.distance_km+' km driving, about '+d.estimated_minutes+' min (postal-code estimate)':d.zone)+'. Before tax; arrangements require confirmation.'}catch{if(v===deliveryVersion)out.textContent='Delivery fee will be confirmed separately.'}
@@ -418,20 +434,31 @@ async function syncFulfilment(){
 el('fulfilment').addEventListener('change',syncFulfilment);el('deliveryPostal').addEventListener('input',syncFulfilment);el('mode').addEventListener('change',syncFulfilment);syncFulfilment();
 
 let commercialKey=null,commercialSignature=null,commercialBusy=false,submittedSignature=null;
-let pickupOptions={enabled:false};
+let pickupOptions={enabled:false},extendedStock=null,extendedFee=null,extendedVersion=0,extendedSignature='';
+async function refreshExtended(){
+ const mode=el('mode').value,method=el('fulfilment').value,day=el('date').value,postal=el('deliveryPostal').value;
+ const signature=JSON.stringify([mode,method,day,postal,[...cart]]);if(signature===extendedSignature)return;extendedSignature=signature;const version=++extendedVersion;extendedStock=null;extendedFee=null;syncOrderButton();updateCheckoutReview();
+ try{const [stock,fee]=await Promise.all([mode==='rental'&&day?fetch('/api/availability?date='+encodeURIComponent(day)).then(r=>r.ok?r.json():null):null,method==='delivery'&&postal.replace(/\s/g,'').length===6?fetch('/api/delivery-estimate?mode='+mode+'&postal='+encodeURIComponent(postal)).then(r=>r.ok?r.json():null):null]);if(version!==extendedVersion)return;extendedStock=stock;extendedFee=fee;syncOrderButton();updateCheckoutReview()}catch{}
+}
+
 function pickupTotal(){
- if(!pickupOptions.enabled||!cart.size||el('mode').value!=='sale'||el('fulfilment').value!=='pickup')return null;
+ const mode=el('mode').value,method=el('fulfilment').value,ext=pickupOptions.extended||{};
+ if(!pickupOptions.enabled||!cart.size||!['pickup','delivery'].includes(method))return null;
+ if([...cart.keys()].some(id=>(pickupOptions.paused||[]).includes(id)))return null;
+ if(method==='delivery'&&(!ext.delivery||!Number.isInteger(extendedFee?.delivery_fee)||el('deliveryAddress').value.trim().length<8))return null;
+ if(mode==='rental'&&(!ext.rental||!extendedStock||extendedStock.date!==el('date').value||!extendedStock.booking_enabled||el('date').value<=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Toronto'})||(method==='delivery'&&!ext.rental_delivery_trips)))return null;
  let subtotal=0,made=0;
  for(const [id,qty] of cart){
   const p=products.find(row=>row.id===id),colour=chosenColours.get(id)||'001';if(!p)return null;
+  if(mode==='rental'){if(colour!=='001'||(extendedStock.stock[id]||0)<qty)return null;subtotal+=p.rental*qty;continue;}
   const ready=colour==='001'?Math.min(qty,pickupOptions.stock[id]||0):0;
   const toMake=qty-ready;if(toMake&&!(pickupOptions.made_to_order||[]).includes(id))return null;
   made+=toMake;subtotal+=(p.sale+colourExtra(colour,'sale'))*qty;
  }
- subtotal-=trioDiscount('sale',cart);const tax=Math.floor((subtotal*pickupOptions.tax_bps+5000)/10000);
+ subtotal-=trioDiscount(mode,cart);const delivery=method==='delivery'?extendedFee.delivery_fee*(mode==='rental'?ext.rental_delivery_trips:1):0;const deposit=mode==='rental'?(ext.deposit_rule==='item'?10000*[...cart.values()].reduce((a,b)=>a+b,0):ext.deposit_rule==='half'?Math.max(10000,Math.ceil(subtotal/2)):10000):0;const tax=Math.floor(((subtotal+delivery)*pickupOptions.tax_bps+5000)/10000);
  const extra=Math.ceil(Math.max(0,made-2)/2),days=made?[5+extra*2,7+extra*3]:null;
- if(subtotal+tax>99999999 || subtotal+tax<50)return null;
- return {tax,total:subtotal+tax,days,made};
+ if(subtotal+tax+delivery+deposit>99999999 || subtotal+tax+delivery+deposit<50)return null;
+ return {tax,total:subtotal+tax+delivery+deposit,days,made,delivery,deposit};
 }
 async function refreshPickupOptions(){
  try{const r=await fetch('/api/instant-pickup/options');if(!r.ok)throw Error();pickupOptions=await r.json()}catch{pickupOptions={enabled:false}}
@@ -440,14 +467,14 @@ async function refreshPickupOptions(){
 function orderData(){
  const f=el('commercial-form');
  const quotation={mode:el('mode').value,event_date:el('date').value||null,fulfilment:el('fulfilment').value,postal_code:el('deliveryPostal').value,items:Array.from(cart,([id,qty])=>({id,qty,colour:chosenColours.get(id)||'001'}))};
- return {name:f.elements.name.value,email:f.elements.email.value,payment_preference:pickupTotal()?'undecided':f.elements.payment_preference.value,consent:f.elements.consent.checked,quotation,...(quotation.fulfilment==='pickup'?{pickup_date:el('pickupDate').value,pickup_window:el('pickupWindow').value}:{})};
+ return {name:f.elements.name.value,email:f.elements.email.value,payment_preference:pickupTotal()?'undecided':f.elements.payment_preference.value,consent:f.elements.consent.checked,quotation,...(quotation.fulfilment==='delivery'&&el('deliveryAddress').value.trim()?{delivery_address:el('deliveryAddress').value.trim()}:{}),...(quotation.fulfilment==='pickup'?{pickup_date:el('pickupDate').value,pickup_window:el('pickupWindow').value}:{})};
 }
 function syncOrderButton(){
  const b=el('request-button'),submitted=submittedSignature===JSON.stringify(orderData()),pay=pickupTotal();
  el('instant-pay-guidance').hidden=!pay;el('checkout-payment-guidance').style.display=pay?'none':'';el('request-pay-method').hidden=!!pay;el('request-pay-reminder').hidden=!!pay;
  b.disabled=!cart.size||commercialBusy||submitted;
- if(pay&&pay.made){el('pickupDate').value='';el('pickupWindow').value='';}
- el('pickupDate').disabled=!!(pay&&pay.made);el('pickupWindow').disabled=!!(pay&&pay.made);
+ if(pay&&(pay.made||el('mode').value==='rental')){el('pickupDate').value='';el('pickupWindow').value='';}
+ el('pickupDate').disabled=!!(pay&&(pay.made||el('mode').value==='rental'));el('pickupWindow').disabled=!!(pay&&(pay.made||el('mode').value==='rental'));
  b.textContent=commercialBusy?(pay?'Opening Stripe…':'Submitting your order…'):submitted?'✓ Order submitted':pay?'Pay '+money(pay.total)+' by card':'Place order';
  b.classList.toggle('quote-added',submitted);
 }
@@ -469,17 +496,19 @@ function updateCheckoutReview(){
  if(!cart.size){root.append(node('p','Choose equipment above to begin your order.'));return}
  const mode=el('mode').value;root.append(node('p',mode==='rental'?'One-day rental · '+(el('date').value||'Choose event date'):'Purchase'));
  for(const [id,qty] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const colour=colours.find(c=>c[0]===(chosenColours.get(id)||'001'));root.append(node('p',p.name+' × '+qty+' · '+(colour?colour[1]:'White')))}
- if(mode==='sale'&&(pickupOptions.paused||[]).some(id=>cart.has(id)))root.append(node('p','Automatic payment is paused for the Royal Wave. You can still submit a request. To pay online for other eligible items, check out without the Royal Wave.'));
- root.append(node('p',el('total').textContent));const pay=pickupTotal();root.append(node('p',pay?'Free pickup · Tax '+money(pay.tax)+' · Final total '+money(pay.total):'Applicable tax and delivery are confirmed before payment.'));if(pay){
-  root.append(node('p',pay.days?'Made to order: '+pay.made+' item(s), estimated '+pay.days.join('–')+' business days. Pickup arranged when ready.':'In stock; free pickup arranged with you.'));
+ if((pickupOptions.paused||[]).some(id=>cart.has(id)))root.append(node('p','Automatic payment is paused for the Royal Wave. You can still submit a request. To pay online for other eligible items, check out without the Royal Wave.'));
+ root.append(node('p',el('total').textContent));const pay=pickupTotal();root.append(node('p',pay?(pay.delivery?'Delivery '+money(pay.delivery):'Free pickup')+' · Tax '+money(pay.tax)+(pay.deposit?' · Refundable damage deposit '+money(pay.deposit):'')+' · Final total '+money(pay.total):'Applicable tax and delivery are confirmed before payment.'));if(pay){
+  root.append(node('p',mode==='rental'?'One-day rental (return on the event date). Date held at checkout and confirmed upon verified payment. Damage deposit refundable subject to return condition.':pay.days?'Made to order: '+pay.made+' item(s), estimated '+pay.days.join('–')+' business days. Fulfilment arranged when ready.':'In stock; fulfilment arranged with you.'));
   const terms=pickupOptions.terms;if(terms){root.append(node('p',terms.name+' · '+terms.address+' · '+terms.phone+' · '+terms.email),node('p',terms.refund_policy));}
  }
  if([...cart.keys()].some(id=>hasDesign(eventDesigns.get(id))))root.append(node('p','All decorations are visual inspiration only and are not included in your order.'));
 }
-new MutationObserver(updateCheckoutReview).observe(el('items'),{childList:true,subtree:true});
+new MutationObserver(()=>{updateCheckoutReview();refreshExtended()}).observe(el('items'),{childList:true,subtree:true});
 for(const id of ['mode','date','fulfilment'])el(id).addEventListener('change',updateCheckoutReview);
+for(const id of ['mode','date','fulfilment','deliveryPostal'])el(id).addEventListener('input',refreshExtended);
+el('deliveryAddress').addEventListener('input',()=>{syncOrderButton();updateCheckoutReview()});
 updateCheckoutReview();
-refreshPickupOptions();
+refreshPickupOptions();refreshExtended();
 async function showPickupReturn(){
  const query=new URLSearchParams(location.search),session=query.get('pickup_payment'),cancelled=query.has('pickup_unpaid');
  if(!session&&!cancelled)return;
@@ -490,7 +519,7 @@ async function showPickupReturn(){
  for(let count=0;count<8;count++){
   try{
    const r=await fetch('/api/instant-pickup/status?session='+encodeURIComponent(session)), d=await r.json();
-   if(r.ok&&d.status==='paid'){out.textContent='Payment verified. Order '+d.reference+'. We will contact you to arrange free pickup.';return;}
+   if(r.ok&&d.status==='paid'){out.textContent='Payment verified. Order '+d.reference+'. We will contact you to arrange fulfilment.';return;}
    if(r.ok&&d.status==='expired'){out.textContent='This checkout expired without payment.';return;}
   }catch{}
   await new Promise(resolve=>setTimeout(resolve,2500));
@@ -501,4 +530,5 @@ showPickupReturn();
 
 function syncShopMode(){const mode=el('mode').value;document.querySelectorAll('.shop-mode [data-shop-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.shopMode===mode)))}
 document.querySelectorAll('[data-shop-mode]').forEach(b=>b.addEventListener('click',()=>{el('mode').value=b.dataset.shopMode;renderCart();syncFulfilment();syncShopMode()}));el('mode').addEventListener('change',syncShopMode);syncShopMode();
+
 

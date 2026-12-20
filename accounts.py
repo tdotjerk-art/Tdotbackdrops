@@ -162,7 +162,7 @@ def send_order_invoice(order):
     if order['status']=='confirmed' and order['balance']>0 and os.environ.get('STRIPE_LIVE_ENABLED')=='1' and order.get('quotation',{}).get('payment_preference')=='card':
         text+='\nPay online: sign in with the email associated with this order at '+os.environ['PUBLIC_ORIGIN'].rstrip('/')+'/account and select Pay securely with Stripe.'
     if order['quotation'].get('instant_pickup'):
-        text='T Dot Backdrops invoice '+order['reference']+'\nPayment received: CAD $'+format(order['paid']/100,'.2f')+'\nContact '+sender+' to arrange your pickup. Do not send card or bank details by email.'
+        text='T Dot Backdrops invoice '+order['reference']+'\nPayment received: CAD $'+format(order['paid']/100,'.2f')+'\nContact '+sender+' to arrange fulfilment. Do not send card or bank details by email.'
     payload={'sender':{'name':'T Dot Backdrops','email':sender},'to':[{'email':recipient}],'subject':'T Dot Backdrops invoice '+order['reference'],'textContent':text,'attachment':[{'content':base64.b64encode(invoice_pdf(order)).decode('ascii'),'name':order['reference']+'.pdf'}]}
     req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
     with urlopen(req,timeout=10) as response:
@@ -179,8 +179,12 @@ def send_paid_order_notice(order):
     if q.get('production_business_days'):
         a,b=q['production_business_days']
         lines.append(f'Estimated production: {a}–{b} business days.')
-    lines.append('Review the paid order and arrange pickup in your owner dashboard.')
+    if q.get('damage_deposit'):lines.append('Refundable damage deposit CAD $'+format(q['damage_deposit']/100,'.2f'))
+    if q.get('event_date'):lines.append('Rental event date: '+q['event_date'])
+    if q.get('fulfilment',{}).get('address'):lines.append('Delivery address: '+q['fulfilment']['address']+' '+q['fulfilment']['postal_code'])
+    lines.append('Review the paid order and arrange fulfilment in your owner dashboard.')
     payload={'sender':{'name':'T Dot Backdrops','email':sender},'to':[{'email':sender}],'subject':'Paid order — '+order['reference'],'textContent':'\n'.join(lines)}
     req=Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(payload).encode(),headers={'api-key':os.environ['BREVO_API_KEY'],'Content-Type':'application/json','Accept':'application/json'},method='POST')
     with urlopen(req,timeout=10) as response:
         if response.status!=201:raise RuntimeError('Email request failed')
+

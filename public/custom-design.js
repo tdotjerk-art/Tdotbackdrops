@@ -8,17 +8,19 @@
   const num=id=>Number(field(id));
   function invalidate(){ estimateRevision++; $('cq-result').hidden=true; estimateText=''; estimateRef=''; }
   const templates={
+    open_arch:'Flat open arch face with concentric rounded opening. No feet or support; opening width determines the border.',
     arch:'Flat solid arch face with rounded top; larger sizes are estimated in joined sections. No stands, bracing, hinges or mounting hardware.',
     panel:'Flat rectangular plywood face; larger sizes are estimated in joined sections. No stands, bracing, hinges or mounting hardware.',
     plinth:'Rectangular decorative shell: four sides and top, open bottom. No internal reinforcement or rated load capacity.',
     bar:'Three-sided decorative shell and top, open back. No shelves, doors, framing or service equipment.',
     cubby:'Single row of open-back storage compartments, fixed vertical dividers. No backing, shelves, hooks or wall anchors. Not for child-use.'};
-  function basePayload(){return {kind:field('cq-kind'),width:num('cq-width'),height:num('cq-height'),depth:num('cq-depth'),sections:num('cq-sections'),quantity:num('cq-qty'),complexity:field('cq-complexity')};}
+  function basePayload(){return {kind:field('cq-kind'),width:num('cq-width'),height:num('cq-height'),depth:num('cq-depth'),sections:num('cq-sections'),quantity:num('cq-qty'),opening_width:num('cq-opening'),complexity:field('cq-complexity')};}
   let busy=false;
   function fields(){
     const kind=field('cq-kind'), depth=['layered_arch','plinth','bar','cubby','learning_tower','other'].includes(kind);
     const customFinish=field('cq-finish')==='custom';
     const automatic=!!templates[kind]&&field('cq-complexity')==='simple'&&!customFinish;
+    $('cq-opening-label').hidden=kind!=='open_arch';$('cq-opening').required=kind==='open_arch'&&automatic;
     $('cq-custom-colour-label').hidden=!customFinish;
     $('cq-auto-panel').hidden=!automatic;
     $('cq-template-description').textContent=templates[kind]||'';
@@ -36,7 +38,7 @@
       'Quantity: '+field('cq-qty'),'Please attach your reference photo if available.'];
     $('cq-review').href='mailto:tdotbackdrops@gmail.com?subject='+encodeURIComponent('Custom design review')+'&body='+encodeURIComponent(details.join('\n'));
   }
-  const dimensionIds=['cq-width','cq-height','cq-depth'];
+  const dimensionIds=['cq-width','cq-height','cq-depth','cq-opening'];
   function feetText(inches){
     const feet=Math.floor(inches/12), remainder=inches-feet*12;
     return feet.toLocaleString('en-CA')+' ft '+Number(remainder.toFixed(4)).toLocaleString('en-CA',{maximumFractionDigits:4})+' in';
@@ -44,11 +46,11 @@
   function updateDimensions(){
     const lines=[];
     for(const id of dimensionIds){
-      const input=$(id), active=id!=='cq-depth'||!$('cq-depth-label').hidden;
+      const input=$(id), active=(id!=='cq-depth'||!$('cq-depth-label').hidden)&&(id!=='cq-opening'||!$('cq-opening-label').hidden);
       const value=Number(input.value);
       input.setCustomValidity(active&&input.value!==''&&(!Number.isFinite(value)||value<=0)?'Enter a positive measurement.':'');
       if(active&&input.value!==''&&Number.isFinite(value)&&value>0){
-        const label=id==='cq-width'?'Width':id==='cq-height'?'Height':'Depth';
+        const label=id==='cq-width'?'Width':id==='cq-height'?'Height':id==='cq-opening'?'Opening width':'Depth';
         lines.push(label+': '+feetText(value));
       }
     }
@@ -91,7 +93,7 @@
       const totals=$('cq-totals');totals.replaceChildren();
       [['Materials',money(out.material_cents)],['Fabrication & finishing ('+out.labor_hours+' hr × '+money(out.labor_rate_cents)+')',money(out.labor_cents)],['Estimated build cost',money(out.total_cents)],['Estimated Ontario HST (13%)',money(out.hst_cents)],['Your estimated total (including HST)',money(out.grand_total_cents)]].forEach(([k,v])=>{const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=v;totals.append(dt,dd);});
       let note=$('cq-audit-note');if(!note){note=document.createElement('p');note.id='cq-audit-note';$('cq-breakdown').append(note);}const primerNote=out.primer_charge_waived?'No primer charge: estimated paintable surface '+Number(out.estimated_paintable_sqft.toFixed(2))+' sq ft (under 150 sq ft). ':'';note.textContent=primerNote+out.review_notice;
-      estimateText=['T Dot Backdrops – provisional custom design estimate','Estimate reference: '+estimateRef,payload.kind+' | '+payload.width+' × '+payload.height+' inches'+(['layered_arch','bar','plinth','cubby'].includes(payload.kind)?' × '+payload.depth+' inches':''),'Quantity: '+payload.quantity,...(out.cut_list?[out.template_description,...out.cut_list.map(p=>p.quantity+' × '+p.name+' '+p.width+' × '+p.height+' in')]:[]),...out.rows.map(r=>r.name+' – '+r.quantity+' '+r.unit+' = '+money(r.total_cents)),'Materials: '+money(out.material_cents),'Fabrication and finishing: '+money(out.labor_cents),'Estimated build cost before HST: '+money(out.selling_cents),'Estimated Ontario HST: '+money(out.hst_cents),'Estimated build cost including HST: '+money(out.grand_total_cents),primerNote+out.review_notice,'Subject to final review; photo attached separately.'].join('\n');
+      estimateText=['T Dot Backdrops – provisional custom design estimate','Estimate reference: '+estimateRef,payload.kind+' | '+payload.width+' × '+payload.height+' inches'+(payload.kind==='open_arch'?' · Opening '+payload.opening_width+' in':'')+(['layered_arch','bar','plinth','cubby'].includes(payload.kind)?' × '+payload.depth+' inches':''),'Quantity: '+payload.quantity,...(out.cut_list?[out.template_description,...out.cut_list.map(p=>p.quantity+' × '+p.name+' '+p.width+' × '+p.height+' in')]:[]),...out.rows.map(r=>r.name+' – '+r.quantity+' '+r.unit+' = '+money(r.total_cents)),'Materials: '+money(out.material_cents),'Fabrication and finishing: '+money(out.labor_cents),'Estimated build cost before HST: '+money(out.selling_cents),'Estimated Ontario HST: '+money(out.hst_cents),'Estimated build cost including HST: '+money(out.grand_total_cents),primerNote+out.review_notice,'Subject to final review; photo attached separately.'].join('\n');
       $('cq-email').href='mailto:tdotbackdrops@gmail.com?subject='+encodeURIComponent('Custom design quote request '+estimateRef)+'&body='+encodeURIComponent(estimateText+'\n\nPlease attach your reference photo before sending.');
       $('cq-result').hidden=false;status('cq-status','Your estimated price is ready. Final custom price is confirmed after review.');$('cq-result').scrollIntoView({block:'nearest',behavior:'smooth'});
   }

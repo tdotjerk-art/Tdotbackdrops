@@ -3,9 +3,9 @@ from decimal import Decimal as D, ROUND_CEILING
 from collections import Counter
 import custom_quote
 
-SUPPORTED = ('arch','panel','plinth','bar','cubby')
+SUPPORTED = ('arch','open_arch','panel','plinth','bar','cubby')
 # Standard fabrication assumptions; only decorative faces/shells, not structural certification.
-STANDARD_MATERIAL = {'arch':'ply_half','panel':'ply_half','plinth':'ply_threequarter','bar':'ply_threequarter','cubby':'ply_threequarter'}
+STANDARD_MATERIAL = {'arch':'ply_half','open_arch':'ply_half','panel':'ply_half','plinth':'ply_threequarter','bar':'ply_threequarter','cubby':'ply_threequarter'}
 KERF = D('0.125')
 def ceil(n): return int(n.to_integral_value(rounding=ROUND_CEILING))
 def dim(data,key):
@@ -101,10 +101,16 @@ def estimate(data,rates=None):
         if min(a,b)<=0:raise ValueError('The dimensions are too small for this construction.')
         parts.extend([(name,a,b)]*n)
     joint=D(0)
-    if kind in ('arch','panel'):
-        if kind=='arch' and h<w/2:raise ValueError('A semicircular arch needs a height at least half its width.')
-        part('Solid arch blank' if kind=='arch' else 'Rectangular panel',w,h)
+    if kind in ('arch','open_arch','panel'):
+        if kind in ('arch','open_arch') and h<w/2:raise ValueError('A semicircular arch needs a height at least half its width.')
+        if kind=='open_arch':
+            opening=dim(data,'opening_width')
+            if opening>=w or (w-opening)/2<t:raise ValueError('Opening needs a positive border on both sides.')
+            # Concentric semicircular opening, straight legs to floor.
+            part('Open arch face blank',w,h)
+        else:part('Solid arch blank' if kind=='arch' else 'Rectangular panel',w,h)
         description=('Single flat solid arch face with rounded top.' if kind=='arch' else 'Single flat rectangular plywood face.')+' No stands, bracing, hinges or mounting hardware.'
+        if kind=='open_arch':description='Flat concentric open arch face; opening '+str(opening)+' in wide, straight legs. Cut from rectangular blank. No feet, supports or backing.'
     elif kind=='plinth':
         part('Top',w,d);part('Front and back',w,h-t,2);part('Sides',d-2*t,h-t,2)
         joint=4*(h-t)+2*(w+d)
@@ -147,6 +153,12 @@ def estimate(data,rates=None):
     # Include two faces and exposed edge allowance; rounded arch is conservatively
     # budgeted as a rectangular blank, not underpriced on optimistic surface area.
     area=sum((2*a*b+2*(a+b)*t for _,a,b in parts),D(0))*qty/D(144)
+    if kind=='open_arch':
+        pi=D('3.141592653589793')
+        straight=h-w/2
+        face=(w-opening)*straight+pi*(w*w-opening*opening)/8
+        edge=4*straight+pi*(w+opening)/2+w-opening
+        area=(2*face+edge*t)*qty/D(144)
     area+=sum((length*D('6.5')+D('10.5') for length in seams),D(0))*qty/D(144)
     painted=area if finish=='white' else D(0)
     if painted:
@@ -155,7 +167,7 @@ def estimate(data,rates=None):
         usage['paint']=ceil(painted*2*D(3790)/250)
         usage['primer']=ceil(painted*D(3780)/250)
     # Explicit provisional shop-time assumptions, not measured production times.
-    hours=(D(1)+D('0.40')*len(sections)+D('0.30')*(kind=='arch'))*qty
+    hours=(D(1)+D('0.40')*len(sections)+D('0.30')*(kind in ('arch','open_arch')))*qty
     hours+=(D('0.25')*len(seams)+seam_length/D(96)*D('0.5'))*qty
     if painted:hours+=painted/D(35)
     hours=D(ceil(hours*4))/4

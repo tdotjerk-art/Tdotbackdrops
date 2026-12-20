@@ -70,6 +70,36 @@ def final_price(q, rate, allow_custom=False):
     return tax, total
 
 
+def extended_rules():
+    deposit=os.getenv('INSTANT_RENTAL_DEPOSIT_RULE','item')
+    trips=os.getenv('INSTANT_RENTAL_DELIVERY_TRIPS','1')
+    return {'rental':deposit in ('order','item','half'),'deposit_rule':deposit,'delivery':os.getenv('INSTANT_DELIVERY_ENABLED','1')=='1','rental_delivery_trips':int(trips) if trips in ('1','2') else None}
+
+def damage_deposit(q,rule):
+    if rule=='order':return 10000
+    if rule=='item':return 10000*sum(i['qty'] for i in q['items'])
+    if rule=='half':return max(10000,(q['subtotal']+1)//2)
+    raise ValueError('Rental deposit not configured.')
+
+def extended_price(q,rate,delivery):
+    rules=extended_rules()
+    mode=q['mode'];method=q['fulfilment']['method']
+    if mode=='rental':
+        if not rules['rental']:raise ValueError('Automatic rental payment is not enabled.')
+        if any(i['colour']!='001' for i in q['items']):raise ValueError('Custom colour rentals require availability review.')
+        deposit=damage_deposit(q,rules['deposit_rule'])
+    else:deposit=0
+    if method=='delivery':
+        if not rules['delivery'] or type(delivery) is not int or delivery<0:raise ValueError('Delivery requires confirmation.')
+        if mode=='rental' and not rules['rental_delivery_trips']:raise ValueError('Rental delivery rates require confirmation.')
+        delivery*=rules['rental_delivery_trips'] if mode=='rental' else 1
+    elif method=='pickup':delivery=0
+    else:raise ValueError('Choose pickup or delivery.')
+    tax=((q['subtotal']+delivery)*rate+5000)//10000
+    total=q['subtotal']+delivery+tax+deposit
+    if not 50<=total<=99999999:raise ValueError('Total outside card payment range.')
+    return tax,total,delivery,deposit
+
 def reserve(c, app, data, now):
     run = app.execute
     # SQLite locks writers at entry. Postgres locks the sale rows in stable order.
@@ -86,7 +116,17 @@ def reserve(c, app, data, now):
     q = app.quote(data.get('quotation'), app.current_products(c))
     if any(item['id'] == ROYAL_WAVE for item in q['items']) and paused_products(c, run):
         raise ValueError('Royal Wave automatic payment is paused. Submit an order request instead.')
-    tax, total = final_price(q, tax_bps(), allow_custom=True)
+    mode=q['mode'];method=q['fulfilment']['method']
+    extended=mode=='rental' or method=='delivery'
+    if extended and not (extended_rules()['rental'] if mode=='rental' else extended_rules()['delivery']):
+        raise ValueError('Instant payment is only available for pickup purchases.')
+    if extended:
+        if method=='delivery' and not data.get('delivery_address'):raise ValueError('Enter the full delivery street address and city.')
+        if mode=='rental' and q['event_date']<=app.date.today().isoformat():raise ValueError('Same-day rental requires review.')
+        fee=app.delivery_price(c,method,q['fulfilment']['postal_code'] or '',mode)['delivery_fee'] if method=='delivery' else 0
+        tax,total,delivery,deposit=extended_price(q,tax_bps(),fee)
+    else:
+        tax,total=final_price(q,tax_bps(),allow_custom=True);delivery=deposit=0
     if expected != total:
         raise ValueError('The total changed. Review the updated amount before paying.')
     payload = {k:v for k,v in data.items() if k not in ('expected_total','expected_production_days')}
@@ -104,9 +144,22 @@ def reserve(c, app, data, now):
         raise ValueError('This checkout key has already been used.')
     if result['quotation']['items'] != q['items'] or result['quotation']['subtotal'] != q['subtotal']:
         raise ValueError('Price changed. Review the final total before paying.')
+    if extended and method=='delivery':
+        # Recheck the fee actually stored in the request; never charge a stale route price.
+        if extended_price(q,tax_bps(),result['quotation']['fulfilment']['delivery_fee'])!=(tax,total,delivery,deposit):raise ValueError('Delivery fee changed; review checkout again.')
     holds=[]
     made=0
-    for item in sorted(q['items'], key=lambda line:line['id']):
+    ref='ORD-'+secrets.token_urlsafe(12)
+    if mode=='rental':
+        if result['quotation'].get('pickup_preference'):raise ValueError('Rental pickup is arranged for the event date after payment; clear pickup preferences.')
+        items=sorted(q['items'],key=lambda line:line['id'])
+        for item in items:
+            if not run(c,'SELECT quantity FROM rental_inventory WHERE product_id=?'+(' FOR UPDATE' if app.DB_URL else ''),(item['id'],)).fetchone():raise ValueError('Rental stock not configured.')
+        stock=app.available_inventory(c,q['event_date'])
+        if any(stock.get(item['id'],0)<item['qty'] for item in items):raise ValueError('Insufficient rental stock for this date.')
+        for item in items:run(c,'INSERT INTO rental_allocations VALUES (?,?,?,?)',(ref,item['id'],q['event_date'],item['qty']))
+
+    for item in sorted(q['items'] if mode=='sale' else [], key=lambda line:line['id']):
         # Allow custom colours only when the product is approved for production.
         pid,qty=item['id'],item['qty']
         run(c,'INSERT INTO sale_inventory VALUES (?,0) ON CONFLICT(product_id) DO NOTHING',(pid,))
@@ -127,11 +180,10 @@ def reserve(c, app, data, now):
     if made and result['quotation'].get('pickup_preference'):
         raise ValueError('Made-to-order pickup is arranged after production. Clear your preferred pickup date and time.')
 
-    ref = 'ORD-' + secrets.token_urlsafe(12)
     snapshot = {'name':result['name'], 'email':result['email'],
-                'quotation':{**result['quotation'], 'payment_preference':'card', 'instant_pickup':True,'production_business_days':estimate,'made_to_order_quantity':made,'terms':terms()}}
-    run(c, "INSERT INTO commercial_orders VALUES (?,?,?,?,?,'confirmed',?,0)",
-        (ref,result['reference'],now,json.dumps(snapshot),total,tax))
+                'quotation':{**result['quotation'], 'payment_preference':'card', 'instant_pickup':True,'damage_deposit':deposit,'production_business_days':estimate,'made_to_order_quantity':made,'terms':terms()}}
+    run(c, "INSERT INTO commercial_orders VALUES (?,?,?,?,?,'confirmed',?,?)",
+        (ref,result['reference'],now,json.dumps(snapshot),total,tax,delivery))
     run(c, "UPDATE commercial_requests SET status='closed' WHERE reference=?", (result['reference'],))
     run(c, "INSERT INTO instant_pickups VALUES (?,?,?,?,NULL,?,'reserved')",
         (ref,key,now,now+36*60,json.dumps(holds)))
@@ -148,6 +200,7 @@ def release(c, app, ref):
         if run(c, 'UPDATE sale_inventory SET quantity=quantity+? WHERE product_id=? RETURNING quantity',
                (item['qty'],item['id'])).fetchone() is None:
             raise RuntimeError('Sale stock row missing')
+    run(c,'DELETE FROM rental_allocations WHERE reference=?',(ref,))
     run(c, "UPDATE commercial_orders SET status='cancelled' WHERE reference=?", (ref,))
 
 
@@ -211,7 +264,7 @@ def reconcile(app):
                 row = app.execute(c,"SELECT session_id FROM instant_pickups WHERE reference=? AND status='reserved'",(ref,)).fetchone()
                 if row and row[0]:
                     app.settle_live_session(c,row[0])
-                elif row:
+                elif row and not app.execute(c,'SELECT reference FROM instant_session_attempts WHERE reference=?',(ref,)).fetchone():
                     release(c,app,ref)
         except Exception:
             print('Instant checkout reconciliation deferred; stock remains held.',flush=True)
@@ -236,3 +289,4 @@ def deliver_paid_notices(app):
                 with app.db() as c:
                     app.execute(c,f"UPDATE instant_notifications SET {col}='failed' WHERE reference=? AND {col}='sending'",(ref,))
                 print('Paid order email requires review.',flush=True)
+

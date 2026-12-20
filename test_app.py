@@ -683,7 +683,7 @@ class InstantPickupTests(unittest.TestCase):
             self.data['expected_total']=self.instant.final_price(q,1300,True)[1]
         with self.assertRaisesRegex(ValueError,'no longer available'):self.reserve()
         self.data['quotation'].update(fulfilment='delivery',postal_code='M6R1A1')
-        with self.assertRaisesRegex(ValueError,'only available for pickup'):self.reserve()
+        with patch.dict(__import__('os').environ,{'INSTANT_DELIVERY_ENABLED':'0'}),self.assertRaisesRegex(ValueError,'only available for pickup'):self.reserve()
         self.assertEqual(self.count(),1)
 
     def test_made_to_order_mixed_stock_and_production(self):
@@ -705,6 +705,37 @@ class InstantPickupTests(unittest.TestCase):
             self.instant.release(c,self.app,ref)
         self.assertEqual(self.count(),1)
 
+    def test_rental_paid_and_expired_holds(self):
+        from datetime import date,timedelta
+        day=(date.today()+timedelta(days=3)).isoformat()
+        with self.app.db() as c:
+            self.app.execute(c,'INSERT INTO rental_inventory VALUES (?,?)',('CS-S',2))
+            self.data['quotation'].update(mode='rental',event_date=day)
+            self.data['quotation']['items'][0]['qty']=2
+            q=self.app.quote(self.data['quotation'],self.app.current_products(c))
+            self.data['expected_total']=self.instant.extended_price(q,1300,0)[1]
+        ref=self.reserve()
+        with self.app.db() as c:
+            self.assertEqual(self.app.available_inventory(c,day)['CS-S'],0)
+            self.assertEqual(self.app.monthly_availability(c,day[:7])[day]['CS-S'],0)
+            order=self.app.order_details(c,self.app.execute(c,'SELECT reference,request_reference,created_at,snapshot,total,status,tax,delivery FROM commercial_orders WHERE reference=?',(ref,)).fetchone())
+            self.assertEqual(order['quotation']['damage_deposit'],20000)
+            self.assertEqual(self.app.stripe_live.amount(order),self.data['expected_total'])
+            self.instant.release(c,self.app,ref)
+            self.assertEqual(self.app.available_inventory(c,day)['CS-S'],2)
+    def test_delivery_full_charge(self):
+        self.data['quotation'].update(fulfilment='delivery',postal_code='M6R1A1')
+        self.data['delivery_address']='123 Example Street, Toronto'
+        with self.app.db() as c:
+            q=self.app.quote(self.data['quotation'],self.app.current_products(c))
+            self.data['expected_total']=self.instant.extended_price(q,1300,4999)[1]
+        with patch.object(self.app,'delivery_price',return_value={'method':'delivery','postal_code':'M6R 1A1','delivery_fee':4999}):
+            ref=self.reserve()
+        with self.app.db() as c:
+            order=self.app.order_details(c,self.app.execute(c,'SELECT reference,request_reference,created_at,snapshot,total,status,tax,delivery FROM commercial_orders WHERE reference=?',(ref,)).fetchone())
+            self.assertEqual(order['delivery'],4999)
+            self.assertEqual(order['total'],self.data['expected_total'])
+            self.assertEqual(order['quotation']['fulfilment']['address'],self.data['delivery_address'])
     def test_stripe_paid_only_once(self):
         ref=self.reserve()
         self.assertEqual(self.open_session(ref),'https://checkout.stripe.com/demo')
@@ -747,3 +778,4 @@ class ProductionTimeTests(unittest.TestCase):
         for invalid in (0,-1,1.5,True):
             with self.assertRaises(ValueError):
                 production_business_days(invalid)
+

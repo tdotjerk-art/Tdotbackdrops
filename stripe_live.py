@@ -16,7 +16,7 @@ def amount(order):
     if order['status']!='confirmed' or order['balance']<=0:raise ValueError('Confirmed unpaid order required')
     q=order['quotation']
     deposit=(q['subtotal']+1)//2
-    target=order['total'] if q['mode']=='sale' or order['paid']>=deposit else deposit
+    target=order['total'] if q['mode']=='sale' or q.get('instant_pickup') or order['paid']>=deposit else deposit
     cents=min(order['balance'],max(0,target-order['paid']))
     if cents<50 or cents>99999999:raise ValueError('No eligible deposit or purchase balance')
     return cents
@@ -65,3 +65,4 @@ def webhook_event(raw,header,now=None):
     event=json.loads(raw)
     if event.get('livemode') is not True:raise ValueError('Not live event')
     return event
+

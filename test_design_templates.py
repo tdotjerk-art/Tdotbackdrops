@@ -3,7 +3,7 @@ import design_templates as d
 from decimal import Decimal as D
 
 def sample(**kwargs):
-    p=dict(kind='panel',complexity='simple',width=48,height=72,depth=16,sections=5,quantity=1,finish='raw',template_confirmed=True)
+    p=dict(kind='panel',complexity='simple',width=48,height=72,depth=16,sections=5,opening_width=24,quantity=1,finish='raw',template_confirmed=True)
     p.update(kwargs)
     return p
 
@@ -24,7 +24,7 @@ class AutoTemplateTests(unittest.TestCase):
             result=d.estimate(sample(kind=kind,width=36,height=36,depth=16))
             chosen=d.STANDARD_MATERIAL[kind]
             self.assertEqual(result['standard_material'],chosen)
-            self.assertTrue(result['rows'][0]['name'].startswith('1/2' if kind in ('arch','panel') else '3/4'))
+            self.assertTrue(result['rows'][0]['name'].startswith('1/2' if kind in ('arch','open_arch','panel') else '3/4'))
         with self.assertRaises(ValueError):d.estimate(sample(kind='bar',material='ply_half'))
     def test_all_templates(self):
         for kind in d.SUPPORTED:
@@ -61,6 +61,12 @@ class AutoTemplateTests(unittest.TestCase):
         double=d.estimate(sample(width=96,height=96,quantity=2,finish='white'))
         self.assertEqual(double['rows'][0]['quantity'],4)
         self.assertFalse(double['primer_charge_waived'])
+    def test_open_arch_estimates_uses_opening(self):
+        a=d.estimate(sample(kind='open_arch',width=48,height=72,opening_width=24,finish='white'))
+        b=d.estimate(sample(kind='open_arch',width=48,height=72,opening_width=36,finish='white'))
+        self.assertLess(b['estimated_paintable_sqft'],a['estimated_paintable_sqft'])
+        self.assertEqual(a['rows'][0]['quantity'],1)
+        with self.assertRaises(ValueError):d.estimate(sample(kind='open_arch',opening_width=48))
     def test_large_shell(self):
         r=d.estimate(sample(kind='bar',width=120,height=36,depth=24))
         self.assertTrue(any('seam backing' in p['name'] for p in r['cut_list']))
