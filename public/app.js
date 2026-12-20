@@ -59,7 +59,7 @@ function syncProductColours(){
  syncConfigurators();
 }
 
-const styledImageNames={'BP01':'rectangle','BP02':'classic','BP03':'rainbow','CS':'square','FP':'fluted','PB01':'bar','CW01':'champagne','CC01':'cart','WS01':'welcome','TB':'travel'};
+const styledImageNames={'BP01':'rectangle','BP02':'classic','BP03':'rainbow','CS':'square','FP':'fluted','PB01':'bar','CW01':'champagne','CC01':'cart','WS01':'welcome'};
 const stylingNote='Styled design reference. Balloons, drapery, florals and other decorative accessories are for inspiration only and are not sold or rented by T Dot Backdrops.';
 const royalSpecs='Complete seven-piece package: three wave arch sections and four half-round, flat-backed columns. Planned overall size: approximately 12 ft wide × 8 ft high at the highest point. Each upper arch section is 48 in wide × 36 in high, 4 in thick, with a 35 in wide opening. Each column is 60 in high with a nominal 13 in finished diameter. Standard white finish. Custom-made; final dimensions and availability confirmed before ordering. Delivery and installation are confirmed separately.';
 function productImage(p){if(p.id==='BP04')return '/royal-wave-triple-arch.webp';const key=p.id.replace(/-(S|M|L)$/,'');return styledImageNames[key]?'/styled/'+styledImageNames[key]+'.webp?v=royal-20261219':''}
@@ -295,7 +295,6 @@ const gallerySets={
  '528D8990':{name:'White Champagne Display Wall',rows:[['Standard 24-glass wall','36 × 72 in',549.99,149]],note:'The picture illustrates a larger capacity than the standard unit. Larger version is not a standard catalogue item. Glassware, drinks and flowers excluded.'},
  'C94CD805':{name:'Classic White Candy Cart',rows:[['Candy cart with canopy','48 × 24 × 72 in',899.99,175]],note:'Candy, jars, flowers and serving accessories excluded.'},
  '109D5548':{name:'Arched Welcome Sign Stand',rows:[['Welcome stand','60 in high',149.99,35]],note:'Flowers and personalized lettering excluded.'},
- 'AF9167B6':{name:'Protective Backdrop Travel Bag Set',rows:[['Small bag','Fits 24 in panel',49,8],['Medium bag','Fits 30 in panel',59,10],['Large bag','Fits 36 in panel',79,12]],note:'Three-bag total: $187 purchase / $30 daily rental. Equipment not included.'},
  'A0C41DDD':{name:'Custom Event Equipment Design Specifications',rows:[],note:'Reference drawing only; not a rental or sale unit. Concept arch arrangement: 48 × 96 in overall; panel widths 36, 48, 36 in. Round pedestals: 16 × 30, 20 × 36 and 18 × 24 in (diameter × height). Custom bar: 72 × 24 × 42 in. Contact us about custom manufacturing.'}
 };
 
@@ -303,12 +302,11 @@ const galleryPriceIds={
  'F334A20F':[['BP02-S','BP02-M','BP02-L'],['FP-S','FP-M','FP-L'],['PB01'],['CW01'],['CC01'],['WS01']],
  '33CD7158':[['BP02-S'],['BP02-M'],['BP02-L']],
  'C2E18B5B':[['FP-S'],['FP-M'],['FP-L']],
- '85DC525A':[['PB01']], '528D8990':[['CW01']], 'C94CD805':[['CC01']], '109D5548':[['WS01']],
- 'AF9167B6':[['TB-S'],['TB-M'],['TB-L']]
+ '85DC525A':[['PB01']], '528D8990':[['CW01']], 'C94CD805':[['CC01']], '109D5548':[['WS01']]
 };
 function galleryRows(key,set){return set.rows.map(([name,size],i)=>{const ids=galleryPriceIds[key]?.[i];const matches=ids?.map(id=>products.find(p=>p.id===id));return {name,size,sale:matches?.every(Boolean)?packagePrice(ids,'sale'):null,rental:matches?.every(Boolean)?packagePrice(ids,'rental'):null}})}
 function galleryNote(set){return set.note.replace(/Equipment package total: \$2,300 purchase \/ \$799 daily rental\. /,'').replace(/Three-piece total: \$597 purchase \/ \$195 daily rental\. /,'').replace(/Proposed round-pedestal prices based on existing square-stand rates: \$357 purchase \/ \$120 daily rental for all three\. /,'Contact us about non-standard pedestal sizes. ').replace(/Three-bag total: \$187 purchase \/ \$30 daily rental\. /,'')}
-const styledGallery={'F334A20F':'collection','33CD7158':'classic','C2E18B5B':'fluted','C94CD805':'cart','528D8990':'champagne','85DC525A':'bar','109D5548':'welcome','AF9167B6':'travel'};
+const styledGallery={'F334A20F':'collection','33CD7158':'classic','C2E18B5B':'fluted','C94CD805':'cart','528D8990':'champagne','85DC525A':'bar','109D5548':'welcome'};
 document.querySelectorAll('.gallery figure').forEach((figure,i)=>{
  const link=figure.querySelector('a'), img=link.querySelector('img');
  const key=link.getAttribute('href').split('/').pop().split('-')[0];
@@ -536,3 +534,12 @@ function syncShopMode(){const mode=el('mode').value;document.querySelectorAll('.
 document.querySelectorAll('[data-shop-mode]').forEach(b=>b.addEventListener('click',()=>{el('mode').value=b.dataset.shopMode;renderCart();syncFulfilment();syncShopMode()}));el('mode').addEventListener('change',syncShopMode);syncShopMode();
 
 
+
+// Saved carts retain only equipment choices, not pricing, addresses or payment information.
+async function savedCart(data){const r=await fetch('/api/customer/saved-cart',{method:data?'POST':'GET',headers:data?{'Content-Type':'application/json'}:{},...(data?{body:JSON.stringify(data)}:{})});if(r.status===401)return null;const out=await r.json();if(!r.ok)throw Error(out.error||'Saved cart unavailable');return out}
+el('save-shop-cart').onclick=async()=>{const payload={mode:el('mode').value,items:[...cart].filter(([id])=>products.some(p=>p.id===id)).map(([id,qty])=>({id,qty,colour:chosenColours.get(id)||'001'}))};if(!payload.items.length){el('save-cart-result').textContent='Add equipment first.';return}try{const result=await savedCart(payload);if(!result){sessionStorage.setItem('tdot-saved-cart',JSON.stringify(payload))}el('save-cart-result').textContent=result?'Saved to your account.':'Saved in this browser tab. Sign in to save to your account.'}catch(e){el('save-cart-result').textContent=e.message}};
+el('restore-shop-cart').onclick=async()=>{try{let result=await savedCart();if(!result||!result.cart){const local=sessionStorage.getItem('tdot-saved-cart');result=local?{cart:JSON.parse(local)}:{cart:null}}if(!result.cart||!result.cart.items.length){el('save-cart-result').textContent='No saved cart found.';return}if(cart.size&&!confirm('Replace the items currently in your cart?'))return;cart.clear();el('mode').value=result.cart.mode;el('date').value='';for(const i of result.cart.items)if(products.some(p=>p.id===i.id)){cart.set(i.id,i.qty);chosenColours.set(i.id,i.colour)}renderCart();el('save-cart-result').textContent='Restored. Review current prices and select a new rental date.'}catch(e){el('save-cart-result').textContent=e.message}};
+fetch('/api/reviews').then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{const root=el('review-list');root.replaceChildren();if(!d.reviews.length)root.append(node('p','No published customer reviews yet.'));for(const r of d.reviews){const article=node('article','','product');article.append(node('h3',r.rating+' / 5 stars · '+r.name),node('p','Verified completed order'),node('p',r.body));root.append(article)}}).catch(()=>{el('review-list').textContent='Reviews unavailable.'});
+fetch('/api/plans').then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{const root=el('plan-list');root.replaceChildren();if(!d.plans.length)root.append(node('p','Plans will appear here once reviewed and approved.'));for(const p of d.plans){const article=node('article','','product');const a=node('a','Request purchase');a.href='mailto:tdotbackdrops@gmail.com?subject='+encodeURIComponent('Purchase digital plan '+p.id);article.append(node('h3',p.title),node('p',p.description),node('strong',money(p.price)+' before applicable tax'),node('p','Digital PDF only. Payment and download access are confirmed separately.'),a);root.append(article)}}).catch(()=>{el('plan-list').textContent='Plan library unavailable.'});
+
+el('clear-shop-cart').onclick=async()=>{try{await savedCart({clear:true});sessionStorage.removeItem('tdot-saved-cart');el('save-cart-result').textContent='Saved cart cleared.'}catch(e){el('save-cart-result').textContent=e.message}};

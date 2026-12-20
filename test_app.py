@@ -174,7 +174,8 @@ class MarketAuditMigrationTests(unittest.TestCase):
             with app.db() as c:
                 prices={p['id']:p for p in current_products(c)}
                 self.assertEqual((prices['PB01']['sale'],prices['PB01']['rental']),(54999,10999))
-                self.assertEqual((prices['TB-S']['sale'],prices['TB-S']['rental']),(5555,888))
+                self.assertNotIn('TB-S',prices)
+                self.assertEqual(app.execute(c, 'SELECT sale,rental FROM product_prices WHERE product_id=?',('TB-S',)).fetchone(),(5555,888))
                 update_prices(c,'PB01',55000,11000)
             app.init()
             with app.db() as c:

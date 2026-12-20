@@ -9,6 +9,7 @@ import design_templates
 import quote_history
 import supplier_verify
 import business_ops
+import storefront_extras
 import sys
 import visitor_analytics
 from http.cookies import SimpleCookie
@@ -26,6 +27,7 @@ from threading import Lock
 BASE=Path(__file__).resolve().parent
 PRODUCTS=json.loads((BASE/'catalogue.json').read_text())
 BY_ID={p['id']:p for p in PRODUCTS}
+SELLABLE={pid:p for pid,p in BY_ID.items() if not pid.startswith("TB-")}
 TRIO_IDS=('BP02-S','BP02-M','BP02-L')
 TRIO_SALE=84999
 FLUTED_IDS=('FP-S','FP-M','FP-L')
@@ -74,6 +76,7 @@ def init():
         execute(c,"CREATE TABLE IF NOT EXISTS commercial_orders (reference TEXT PRIMARY KEY, request_reference TEXT UNIQUE NOT NULL REFERENCES commercial_requests(reference), created_at BIGINT NOT NULL, snapshot TEXT NOT NULL, total BIGINT NOT NULL, status TEXT NOT NULL CHECK(status IN ('confirmed','completed','cancelled')), tax BIGINT NOT NULL, delivery BIGINT NOT NULL)")
         instant_checkout.init(c,execute)
         business_ops.init(c,execute)
+        # New tables are initialized after verified order links below.
         # Every listed product is approved for made-to-order sales by the owner.
         # Keep any subsequent product-specific changes made in the dashboard.
         for pid in BY_ID:
@@ -82,6 +85,7 @@ def init():
         execute(c,"CREATE TABLE IF NOT EXISTS manual_refunds (reference TEXT PRIMARY KEY, order_reference TEXT NOT NULL REFERENCES commercial_orders(reference), created_at BIGINT NOT NULL, amount BIGINT NOT NULL CHECK(amount>0), method TEXT NOT NULL, reason TEXT NOT NULL)")
         execute(c,"CREATE TABLE IF NOT EXISTS order_notices (reference TEXT PRIMARY KEY, order_reference TEXT NOT NULL REFERENCES commercial_orders(reference), created_at BIGINT NOT NULL, status TEXT NOT NULL)")
         execute(c,'CREATE TABLE IF NOT EXISTS verified_order_links (order_reference TEXT PRIMARY KEY REFERENCES commercial_orders(reference), customer_id TEXT NOT NULL REFERENCES customers(id))')
+        storefront_extras.init(c,execute)
         execute(c,'CREATE TABLE IF NOT EXISTS request_pickup (reference TEXT PRIMARY KEY REFERENCES commercial_requests(reference), preferred_date TEXT NOT NULL, preferred_window TEXT NOT NULL)')
         execute(c,'CREATE TABLE IF NOT EXISTS quote_fulfilment (reference TEXT PRIMARY KEY REFERENCES test_quotes(id), method TEXT NOT NULL, postal_code TEXT)')
         execute(c,'CREATE TABLE IF NOT EXISTS quote_delivery_estimates (reference TEXT PRIMARY KEY REFERENCES test_quotes(id), estimate TEXT NOT NULL)')
@@ -110,7 +114,7 @@ def init():
                 execute(c,'UPDATE product_prices SET sale=?, rental=? WHERE product_id=?',(BY_ID[pid]['sale'],BY_ID[pid]['rental'],pid))
 def current_products(c):
     prices={pid:(sale,rental) for pid,sale,rental in execute(c,'SELECT product_id,sale,rental FROM product_prices').fetchall()}
-    return [{**p,'sale':prices.get(p['id'],(p['sale'],p['rental']))[0],'rental':prices.get(p['id'],(p['sale'],p['rental']))[1]} for p in PRODUCTS]
+    return [{**p,'sale':prices.get(p['id'],(p['sale'],p['rental']))[0],'rental':prices.get(p['id'],(p['sale'],p['rental']))[1]} for p in PRODUCTS if p['id'] in SELLABLE]
 def update_prices(c,pid,sale,rental):
     if not isinstance(pid,str) or pid not in BY_ID or any(type(v) is not int or not 1<=v<=100000000 for v in (sale,rental)): raise ValueError('Invalid price')
     execute(c,'INSERT INTO product_prices(product_id,sale,rental) VALUES (?,?,?) ON CONFLICT(product_id) DO UPDATE SET sale=excluded.sale,rental=excluded.rental',(pid,sale,rental))
@@ -133,7 +137,7 @@ def fulfilment(data):
     return {'method':method,'postal_code':postal,'delivery_fee':None if method!='pickup' else 0}
 
 def quote(data,price_products=None):
-    price_map=BY_ID if price_products is None else {p['id']:p for p in price_products}
+    price_map=SELLABLE if price_products is None else {p['id']:p for p in price_products}
     if not isinstance(data,dict) or set(data)-{'mode','items','event_date','fulfilment','postal_code'}: raise ValueError('Invalid request')
     mode=data.get('mode'); items=data.get('items'); day=data.get('event_date')
     if mode not in ('sale','rental') or not isinstance(items,list) or not 1<=len(items)<=len(price_map): raise ValueError('Invalid mode or cart')
@@ -144,7 +148,7 @@ def quote(data,price_products=None):
     for item in items:
         if not isinstance(item,dict) or set(item) not in ({'id','qty'},{'id','qty','colour'}): raise ValueError('Invalid item')
         pid=item['id']; q=item['qty']
-        if not isinstance(pid,str) or pid not in BY_ID or pid in seen or type(q) is not int or not 1<=q<=(20 if mode=='rental' else 99999999): raise ValueError('Invalid product or quantity')
+        if not isinstance(pid,str) or pid not in SELLABLE or pid not in price_map or pid in seen or type(q) is not int or not 1<=q<=(20 if mode=='rental' else 99999999): raise ValueError('Invalid product or quantity')
         seen.add(pid); p=price_map[pid]; code=item.get('colour','001')
         if not isinstance(code,str) or code not in COLOUR_BY_CODE or (mode=='rental' and code not in ('001','002','003','004','005','006')): raise ValueError('Invalid colour')
         unit=p[mode]+((1999 if mode=='rental' else 5999) if code != '001' else 0); total+=unit*q
@@ -513,7 +517,7 @@ class Handler(BaseHTTPRequestHandler):
         self.request.settimeout(15)
         super().setup()
     def log_message(self,*args): pass
-    def send(self,status,body,mime='application/json; charset=utf-8',cache='no-store',cookie=None):
+    def send(self,status,body,mime='application/json; charset=utf-8',cache='no-store',cookie=None,attachment=None):
         if not isinstance(body,bytes): body=json.dumps(body).encode()
         self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(body)))
         self.send_header('Cache-Control',cache); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','no-referrer')
@@ -522,6 +526,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Strict-Transport-Security','max-age=31536000')
         if private_index_path(urlsplit(self.path).path):self.send_header('X-Robots-Tag','noindex, nofollow, noarchive')
         if cookie: self.send_header('Set-Cookie',cookie)
+        if attachment:self.send_header('Content-Disposition','attachment; filename="'+attachment+'"')
         self.end_headers()
         if self.command!='HEAD':self.wfile.write(body)
     def do_HEAD(self):
@@ -591,6 +596,22 @@ class Handler(BaseHTTPRequestHandler):
         finally:AUTH_WORK.release()
     def do_GET(self):
         path=urlsplit(self.path).path
+        if path in ('/api/reviews','/api/plans','/api/owner/reviews','/api/owner/plans','/api/owner/plan-pdf','/api/customer/plans','/api/customer/plan-pdf','/api/customer/saved-cart'):
+            owner=path.startswith('/api/owner/')
+            if owner and not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            try:
+                with db() as c:
+                    uid=self.pilot_customer_id(c) if path.startswith('/api/customer/') else None
+                    if path.startswith('/api/customer/') and not uid:return self.send(401,{'error':'Sign in required'})
+                    if path.endswith('/reviews'):return self.send(200,{'reviews':storefront_extras.reviews(c,execute,owner)})
+                    if path.endswith('/saved-cart'):return self.send(200,{'cart':storefront_extras.get_cart(c,execute,uid,SELLABLE)})
+                    if path.endswith('/plan-pdf'):
+                        ident=parse_qs(urlsplit(self.path).query).get('id',[''])[0]
+                        pdf=storefront_extras.plan_pdf(c,execute,ident,uid,owner)
+                        if not pdf:return self.send(404,{'error':'Plan unavailable'})
+                        return self.send(200,pdf,'application/pdf',attachment='woodworking-plan.pdf')
+                    return self.send(200,{'plans':storefront_extras.plan_list(c,execute,owner,uid)})
+            except Exception:return self.send(503,{'error':'Service unavailable'})
         if path in ('/api/owner/material-prices','/api/custom-design/materials'):
             owner=path=='/api/owner/material-prices'
             if owner and not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
@@ -809,7 +830,7 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as c: execute(c,'SELECT 1').fetchone()
                 return self.send(200,{'ok':True,'database':True,'payments_enabled':False})
             except Exception: return self.send(503,{'ok':False})
-        gallery = ["F334A20F-2295-4FF4-A187-2B0DEFEC93FD.png","33CD7158-0B0F-4C1C-B7DE-E708CF328CC2.png","C2E18B5B-4065-484F-A1C8-44947DD00364.png","C94CD805-E765-46D7-9CFF-A86E89584CC1.png","528D8990-FAEF-483C-ACE4-82E18A08D4B8.png","85DC525A-45C7-45DE-A253-A066D2C526DF.png","109D5548-9C16-4623-9228-8D6282545E4E.png","AF9167B6-4BC3-43E6-B4BE-8A2CCFA11F11.png","A0C41DDD-DD62-40BE-8C36-B8FB0F304638.png"]
+        gallery = ["F334A20F-2295-4FF4-A187-2B0DEFEC93FD.png","33CD7158-0B0F-4C1C-B7DE-E708CF328CC2.png","C2E18B5B-4065-484F-A1C8-44947DD00364.png","C94CD805-E765-46D7-9CFF-A86E89584CC1.png","528D8990-FAEF-483C-ACE4-82E18A08D4B8.png","85DC525A-45C7-45DE-A253-A066D2C526DF.png","109D5548-9C16-4623-9228-8D6282545E4E.png","A0C41DDD-DD62-40BE-8C36-B8FB0F304638.png"]
         if path.startswith('/gallery/'):
             filename=path.removeprefix('/gallery/')
             if filename not in gallery: return self.send(404,{'error':'Not found'})
@@ -822,14 +843,36 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404,{'error':'Image unavailable'})
         if path in ('/layered-rainbow-arch.webp','/royal-wave-triple-arch.webp'):
             return self.send(200,(BASE/'public'/path[1:]).read_bytes(),'image/webp',cache='public, max-age=86400')
-        if path in { '/styled/'+name+'.webp' for name in ('rectangle','classic','rainbow','square','fluted','bar','champagne','cart','welcome','travel','collection','decoration-photos-v1') }:
+        if path in { '/styled/'+name+'.webp' for name in ('rectangle','classic','rainbow','square','fluted','bar','champagne','cart','welcome','collection','decoration-photos-v1') }:
             return self.send(200,(BASE/'public'/path[1:]).read_bytes(),'image/webp',cache='public, max-age=86400')
         files={'/custom-design.js':('custom-design.js','application/javascript'),'/custom-design.css':('custom-design.css','text/css'),'/policies':('policies.html','text/html'),'/account':('account.html','text/html'),'/account.js':('account.js','application/javascript'),'/owner':('owner.html','text/html'),'/owner.js':('owner.js','application/javascript'),'/':('index.html','text/html'),'/analytics.js':('analytics.js','application/javascript'),'/app.js':('app.js','application/javascript'),'/product-preview.js':('product-preview.js','application/javascript'),'/language.js':('language.js','application/javascript'),'/style.css':('style.css','text/css')}
         if path in files:
-            name,mime=files[path]; return self.send(200,(BASE/'public'/name).read_bytes(),mime+'; charset=utf-8')
+            name,mime=files[path]; versioned=bool(parse_qs(urlsplit(self.path).query).get('v')) and mime in ('application/javascript','text/css'); return self.send(200,(BASE/'public'/name).read_bytes(),mime+'; charset=utf-8',cache='public, max-age=86400' if versioned else 'no-store')
         return self.send(404,{'error':'Not found'})
     def do_POST(self):
         path=urlsplit(self.path).path
+        if path in ('/api/customer/review','/api/customer/saved-cart','/api/owner/moderate-review','/api/owner/add-plan','/api/owner/publish-plan','/api/owner/grant-plan'):
+            owner=path.startswith('/api/owner/')
+            if owner and not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=(2900000 if path.endswith('/add-plan') else 8192):raise ValueError('Invalid size')
+                data=json.loads(self.rfile.read(length))
+                if not isinstance(data,dict):raise ValueError('Invalid request')
+                with db() as c:
+                    uid=None if owner else self.pilot_customer_id(c)
+                    if not owner and not uid:return self.send(401,{'error':'Sign in required'})
+                    if path.endswith('/review'):storefront_extras.review(c,execute,uid,data)
+                    elif path.endswith('/saved-cart'):storefront_extras.save_cart(c,execute,uid,data,SELLABLE,COLOUR_BY_CODE)
+                    elif path.endswith('/moderate-review'):storefront_extras.moderate(c,execute,data)
+                    elif path.endswith('/add-plan'):storefront_extras.add_plan(c,execute,data)
+                    elif path.endswith('/publish-plan'):storefront_extras.publish(c,execute,data)
+                    else:storefront_extras.grant(c,execute,data)
+                return self.send(200,{'ok':True})
+            except (ValueError,TypeError,AttributeError,KeyError) as e:return self.send(400,{'error':str(e)})
+            except Exception:return self.send(503,{'error':'Unable to save record'})
         if path in ('/api/owner/expense','/api/owner/production'):
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
