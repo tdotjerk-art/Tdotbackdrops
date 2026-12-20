@@ -8,8 +8,8 @@
   const num=id=>Number(field(id));
   function invalidate(){ estimateRevision++; $('cq-result').hidden=true; estimateText=''; }
   const templates={
-    arch:'Single flat solid arch face with rounded top. No stands, bracing, hinges or mounting hardware.',
-    panel:'Single flat rectangular plywood face. No stands, bracing, hinges or mounting hardware.',
+    arch:'Flat solid arch face with rounded top; larger sizes are estimated in joined sections. No stands, bracing, hinges or mounting hardware.',
+    panel:'Flat rectangular plywood face; larger sizes are estimated in joined sections. No stands, bracing, hinges or mounting hardware.',
     plinth:'Rectangular decorative shell: four sides and top, open bottom. No internal reinforcement or rated load capacity.',
     bar:'Three-sided decorative shell and top, open back. No shelves, doors, framing or service equipment.',
     cubby:'Single row of open-back storage compartments, fixed vertical dividers. No backing, shelves, hooks or wall anchors. Not for child-use.'};

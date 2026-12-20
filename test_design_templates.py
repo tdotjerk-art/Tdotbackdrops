@@ -41,8 +41,29 @@ class AutoTemplateTests(unittest.TestCase):
         self.assertFalse(r['primer_charge_waived'])
         self.assertTrue(any('primer' in x['name'] for x in r['rows']))
     def test_no_unverified_cases(self):
-        for opts in (dict(kind='learning_tower'),dict(kind='layered_arch'),dict(complexity='detailed'),dict(template_confirmed=False),dict(width=49,height=97),dict(material='bend'),dict(quantity=0),dict(finish='other')):
+        for opts in (dict(kind='learning_tower'),dict(kind='layered_arch'),dict(complexity='detailed'),dict(template_confirmed=False),dict(material='bend'),dict(quantity=0),dict(finish='other')):
             with self.assertRaises(ValueError):d.estimate(sample(**opts))
+    def test_oversized_sections(self):
+        for w,h in ((60,84),(96,120),(144,96),(49,97)):
+            r=d.estimate(sample(kind='arch',width=w,height=h))
+            self.assertGreaterEqual(r['rows'][0]['quantity'],2)
+            self.assertTrue(any('seam backing' in p['name'] for p in r['cut_list']))
+            self.assertTrue(any('framing lumber' in x['name'] for x in r['rows']))
+            self.assertFalse(any('bending plywood' in x['name'] for x in r['rows']))
+            self.assertTrue(all((p['width']<=48 and p['height']<=96) or (p['width']<=96 and p['height']<=48) for p in r['cut_list']))
+        r=d.estimate(sample(width=96,height=48))
+        self.assertEqual(r['rows'][0]['quantity'],1)
+        self.assertFalse(any('seam backing' in p['name'] for p in r['cut_list']))
+    def test_oversized_panel_quantity_and_labor(self):
+        r=d.estimate(sample(width=96,height=96))
+        self.assertEqual(r['rows'][0]['quantity'],2)
+        self.assertGreater(r['labor_hours'],d.estimate(sample())['labor_hours'])
+        double=d.estimate(sample(width=96,height=96,quantity=2,finish='white'))
+        self.assertEqual(double['rows'][0]['quantity'],4)
+        self.assertFalse(double['primer_charge_waived'])
+    def test_large_shell(self):
+        r=d.estimate(sample(kind='bar',width=120,height=36,depth=24))
+        self.assertTrue(any('seam backing' in p['name'] for p in r['cut_list']))
     def test_open_back_cubby(self):
         r=d.estimate(sample(kind='cubby',width=48,height=36,depth=12,sections=5,material='ply_threequarter'))
         self.assertEqual(r['cut_list'][1]['quantity'],6)
@@ -63,6 +84,7 @@ class AutoTemplateTests(unittest.TestCase):
                 except urllib.error.HTTPError as e:return e.code,json.load(e)
             try:
                 self.assertEqual(call(sample())[0],200)
+                self.assertEqual(call(sample(kind='arch',width=96,height=120))[0],200)
                 self.assertEqual(call(sample(kind='learning_tower'))[0],400)
                 self.assertEqual(call(sample(),False)[0],403)
             finally:server.shutdown();server.server_close();thread.join()

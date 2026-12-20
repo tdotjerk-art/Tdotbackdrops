@@ -31,7 +31,7 @@ def sheets(parts):
                 bins.append([(D(48),D(96))])
                 bi=len(bins)-1;ri=0
                 a,b=(w,h) if w<=48 and h<=96 else (h,w)
-                if a>48 or b>96: raise ValueError('A component exceeds a 4 × 8 ft sheet. A joined construction plan is needed; request review for this size.')
+                if a>48 or b>96: raise ValueError('Internal cutting layout is invalid.')
             else: _,bi,ri,a,b=min(choices)
             rw,rh=bins[bi].pop(ri)
             # Cut along the longer useful remainder first. No overlapping rectangles.
@@ -40,6 +40,45 @@ def sheets(parts):
             bins[bi].extend((x,y) for x,y in leftovers if x>0 and y>0)
         if best is None or len(bins)<best: best=len(bins)
     return best
+
+def divide(length, maximum, balanced=False):
+    n=ceil(length/maximum)
+    if balanced:
+        # Subtract the final remainder rather than accumulating decimal rounding.
+        step=length/n
+        return [step]*(n-1)+[length-step*(n-1)]
+    return [D(maximum)]*(n-1)+[length-maximum*(n-1)]
+
+def section_plan(w,h):
+    """Choose rectangular blank sections, minimizing sheet count then joints."""
+    if (w<=48 and h<=96) or (w<=96 and h<=48):
+        return [(w,h)],[],0
+    candidates=[]
+    for maxw,maxh in ((48,96),(96,48)):
+        nw,nh=ceil(w/D(maxw)),ceil(h/D(maxh))
+        if nw*nh>400:continue
+        for balanced in (False,True):
+            ws,hs=divide(w,D(maxw),balanced),divide(h,D(maxh),balanced)
+            if any(a>maxw for a in ws) or any(b>maxh for b in hs):continue
+            rects=[(a,b) for a in ws for b in hs]
+            # Backing sections follow each seam; intersections allow conservative overlap.
+            seams=hs*(nw-1)+ws*(nh-1)
+            candidates.append((sheets(rects),sum(seams),len(rects),rects,seams))
+    if not candidates:
+        raise ValueError('This exceptionally large project needs a production layout before an estimate can be issued.')
+    _,_,_,rects,seams=min(candidates,key=lambda x:x[:3])
+    return rects,seams,len(rects)-1
+
+def lumber_count(lengths):
+    """Pack seam backing cuts into 8-ft stock, including saw kerf."""
+    stock=[]
+    for length in sorted(lengths,reverse=True):
+        for i,remaining in enumerate(stock):
+            if length<=remaining:
+                stock[i]=remaining-length-KERF
+                break
+        else:stock.append(D(96)-length-KERF)
+    return len(stock)
 
 def estimate(data,rates=None):
     if not isinstance(data,dict) or data.get('template_confirmed') is not True:
@@ -82,18 +121,33 @@ def estimate(data,rates=None):
         joint=2*d*(n+1)
         description='Single row of open-back storage compartments, fixed vertical dividers; no backing, shelves, hooks or wall anchors. Not a child-use product.'
     if min(w,h)<t or (d and d<t):raise ValueError('Dimensions must exceed the selected thickness.')
-    rectangles=[(a,b) for _,a,b in parts]*qty
+    sections=[]
+    seams=[]
+    for name,a,b in parts:
+        rects,backing,extra=section_plan(a,b)
+        sections.extend((name+' section' if extra else name,x,y) for x,y in rects)
+        seams.extend(backing)
+    if len(sections)*qty>600:
+        raise ValueError('This exceptionally large order needs a production layout before an estimate can be issued.')
+    rectangles=[(a,b) for _,a,b in sections]*qty
     count=sheets(rectangles)
     # Charge whole sheets required by a feasible cutting layout, not estimated area alone.
     # Unsuitable offcuts are not assumed reusable. Owner can use the detailed calculator for existing stock.
     usage={material:count}
     # Count estimated fastening consumables only for joined templates.
-    if joint:
-        usage['short_screws']=ceil(joint/D(8))*qty
-        usage['glue']=ceil(joint*qty*D('0.5'))
+    seam_length=sum(seams,D(0))
+    if joint or seams:
+        # Both sides of each backed seam, with an allowance at both ends.
+        usage['short_screws']=(ceil(joint/D(8))+sum(2*(ceil(length/D(8))+1) for length in seams))*qty
+        usage['glue']=ceil((joint+seam_length)*qty*D('0.5'))
+    if seams:
+        usage['frame']=lumber_count(seams*qty)
+        description+=' Oversized blanks are priced as joined sections with seam backing; no freestanding supports are included.'
+
     # Include two faces and exposed edge allowance; rounded arch is conservatively
     # budgeted as a rectangular blank, not underpriced on optimistic surface area.
     area=sum((2*a*b+2*(a+b)*t for _,a,b in parts),D(0))*qty/D(144)
+    area+=sum((length*D('6.5')+D('10.5') for length in seams),D(0))*qty/D(144)
     painted=area if finish=='white' else D(0)
     if painted:
         # Behr Premium Plus coverage 250–400 sq ft per US gallon per coat.
@@ -101,7 +155,8 @@ def estimate(data,rates=None):
         usage['paint']=ceil(painted*2*D(3790)/250)
         usage['primer']=ceil(painted*D(3780)/250)
     # Explicit provisional shop-time assumptions, not measured production times.
-    hours=(D(1)+D('0.40')*len(parts)+D('0.30')*(kind=='arch'))*qty
+    hours=(D(1)+D('0.40')*len(sections)+D('0.30')*(kind=='arch'))*qty
+    hours+=(D('0.25')*len(seams)+seam_length/D(96)*D('0.5'))*qty
     if painted:hours+=painted/D(35)
     hours=D(ceil(hours*4))/4
     usage['sandpaper']=max(1,ceil(area/60))
@@ -110,10 +165,10 @@ def estimate(data,rates=None):
     result=custom_quote.make_estimate(payload,rates)
     result['template_description']=description
     result['standard_material']=material
-    result['cut_list']=[{'name':name,'width':float(a),'height':float(b),'quantity':n*qty} for (name,a,b),n in Counter(parts).items()]
+    result['cut_list']=[{'name':name,'width':float(a),'height':float(b),'quantity':n*qty} for (name,a,b),n in Counter(sections+[('2 × 4 seam backing',D('3.5'),length) for length in seams]).items()]
     result['review_notice']=('Automatic estimate for the selected standard construction only; the photo was not analyzed. Plywood thickness is selected by the standard construction formula, not the customer. '
         'Sheet count uses a feasible rectangular cut layout with a 1/8-inch kerf; offcuts are not credited unless reusable stock is confirmed. '
         'Estimated labour uses 1 hr setup/handling per unit, 0.4 hr per cut part, 0.3 hr extra per arch and 35 sq ft/hr for painting, rounded up to 15 minutes. '
-        'Joined designs include provisional screw/glue consumption; finish is two white coats on both faces using manufacturer low-end coverage. '
+        'Oversized blanks are divided to fit standard sheets, with provisional seam backing, screws, glue and added joining labour (15 min per backing cut plus 30 min per 8 ft of seam). Seam allowances are not a structural design; supports and join details must be verified. Joined designs include provisional screw/glue consumption; finish is two white coats on both faces using manufacturer low-end coverage. '
         'Prices use the existing dated supplier rate card, not live inventory. Confirm construction, support, quantities, finishing, supplier prices and shop time before issuing a final selling price.')
     return result
