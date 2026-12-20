@@ -16,8 +16,8 @@ def amount(order):
     if order['status']!='confirmed' or order['balance']<=0:raise ValueError('Confirmed unpaid order required')
     q=order['quotation']
     deposit=(q['subtotal']+1)//2
-    target=order['total'] if q['mode']=='sale' or q.get('instant_pickup') or order['paid']>=deposit else deposit
-    cents=min(order['balance'],max(0,target-order['paid']))
+    target=order['total'] if q['mode']=='sale' or q.get('instant_pickup') or order['paid']+order.get('card_refunded',0)>=deposit else deposit
+    cents=min(order['balance'],max(0,target-order['paid']-order.get('card_refunded',0)))
     if cents<50 or cents>99999999:raise ValueError('No eligible deposit or purchase balance')
     return cents
 def create(order,origin,idempotency=None,instant_expiry=None):

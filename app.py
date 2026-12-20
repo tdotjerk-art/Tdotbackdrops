@@ -3,6 +3,7 @@ import json, os, sqlite3, secrets, time, re
 import accounts
 import stripe_sandbox
 import stripe_live
+import stripe_refunds
 import instant_checkout
 import custom_quote
 import design_templates
@@ -65,6 +66,7 @@ def init():
         visitor_analytics.init(c,execute)
         custom_quote.init(c,execute)
         execute(c,'CREATE TABLE IF NOT EXISTS stripe_live_sessions (session_id TEXT PRIMARY KEY, order_reference TEXT NOT NULL, customer_id TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL, created_at BIGINT NOT NULL)')
+        stripe_refunds.init(c,execute)
         execute(c,'CREATE TABLE IF NOT EXISTS stripe_sandbox_sessions (session_id TEXT PRIMARY KEY, order_reference TEXT NOT NULL, customer_id TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL, created_at BIGINT NOT NULL)')
         execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
         init_inventory(c)
@@ -406,9 +408,12 @@ def order_details(c,r):
     refunds=execute(c,'SELECT reference,created_at,amount,method,reason FROM manual_refunds WHERE order_reference=? ORDER BY created_at',(r[0],)).fetchall()
     refunded=sum(p[2] for p in refunds)
     received=sum(p[2] for p in payments)
+    card_refunded=sum(p[2] for p in refunds if p[3]=='stripe')
+    card_payment=bool(execute(c,"SELECT 1 FROM stripe_live_sessions WHERE order_reference=? AND status='paid' LIMIT 1",(r[0],)).fetchone())
+    card_refund_pending=execute(c,"SELECT COALESCE(SUM(r.amount),0) FROM stripe_refund_records r JOIN stripe_live_sessions s ON s.session_id=r.session_id WHERE s.order_reference=? AND r.state IN ('pending','requires_action')",(r[0],)).fetchone()[0]
     paid=received-refunded
     notice=execute(c,'SELECT status FROM order_notices WHERE order_reference=? ORDER BY created_at DESC,reference DESC LIMIT 1',(r[0],)).fetchone()
-    return {'reference':r[0],'request_reference':r[1],'created_at':r[2],**json.loads(r[3]),'total':r[4],'status':r[5],'tax':r[6],'delivery':r[7],'production':business_ops.progress(c,execute,r[0]),'notice_status':notice[0] if notice else 'not_sent','paid':paid,'received':received,'refunded':refunded,'balance':0 if r[5]=='cancelled' else r[4]-paid,'refunds':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3],'reason':p[4]} for p in refunds],'payments':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3]} for p in payments]}
+    return {'reference':r[0],'request_reference':r[1],'created_at':r[2],**json.loads(r[3]),'total':r[4],'status':r[5],'tax':r[6],'delivery':r[7],'production':business_ops.progress(c,execute,r[0]),'notice_status':notice[0] if notice else 'not_sent','paid':paid,'received':received,'refunded':refunded,'card_refunded':card_refunded,'card_refund_pending':card_refund_pending,'has_card_payment':card_payment,'balance':0 if r[5]=='cancelled' else max(0,r[4]-paid-card_refunded),'refunds':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3],'reason':p[4]} for p in refunds],'payments':[{'reference':p[0],'created_at':p[1],'amount':p[2],'method':p[3]} for p in payments]}
 def stripe_pending(c,ref):
     return instant_checkout.is_reserved(c,execute,ref) or bool(execute(c,"SELECT session_id FROM stripe_live_sessions WHERE order_reference=? AND status='pending'",(ref,)).fetchone())
 def settle_live_session(c,sid):
@@ -443,7 +448,7 @@ def record_manual_payment(c,data):
         if tuple(prior)!=(ref,amount,method):raise ValueError('Payment key conflict')
         return
     paid=execute(c,'SELECT COALESCE(SUM(amount),0) FROM manual_payments WHERE order_reference=?',(ref,)).fetchone()[0]
-    paid-=execute(c,'SELECT COALESCE(SUM(amount),0) FROM manual_refunds WHERE order_reference=?',(ref,)).fetchone()[0]
+    paid-=execute(c,"SELECT COALESCE(SUM(amount),0) FROM manual_refunds WHERE order_reference=? AND method<>'stripe'",(ref,)).fetchone()[0]
     if paid+amount>row[0]:raise ValueError('Payment exceeds balance')
     execute(c,'INSERT INTO manual_payments VALUES (?,?,?,?,?)',(key,ref,int(time.time()),amount,method))
 def record_manual_refund(c,data):
@@ -453,8 +458,8 @@ def record_manual_refund(c,data):
     if not DB_URL:execute(c,'BEGIN IMMEDIATE')
     row=execute(c,'SELECT status FROM commercial_orders WHERE reference=?'+(' FOR UPDATE' if DB_URL else ''),(ref,)).fetchone()
     if not row or row[0]!='confirmed':raise ValueError('Confirmed order required')
-    if execute(c,"SELECT 1 FROM instant_pickups WHERE reference=? AND status='paid'",(ref,)).fetchone():
-        raise ValueError('Use Stripe for card refunds; contact support to reconcile the website order')
+    if execute(c,"SELECT 1 FROM stripe_live_sessions WHERE order_reference=? AND status='paid'",(ref,)).fetchone():
+        raise ValueError('Issue card refunds in Stripe, then choose Refresh Stripe refunds on this order')
     if stripe_pending(c,ref):raise ValueError('Resolve pending card checkout first')
     prior=execute(c,'SELECT order_reference,amount,method,reason FROM manual_refunds WHERE reference=?',(key,)).fetchone()
     if prior:
@@ -476,7 +481,7 @@ def change_order_status(c,data):
     if data['status']=='cancelled':
         if paid:raise ValueError('Paid order requires separate refund handling')
         execute(c,'DELETE FROM rental_allocations WHERE reference=?',(ref,))
-    elif paid!=row[1]:raise ValueError('Outstanding balance')
+    elif paid+execute(c,"SELECT COALESCE(SUM(amount),0) FROM manual_refunds WHERE order_reference=? AND method='stripe'",(ref,)).fetchone()[0]!=row[1]:raise ValueError('Outstanding balance')
     execute(c,'UPDATE commercial_orders SET status=? WHERE reference=?',(data['status'],ref))
 def owner_authorized(header):
     token=os.environ.get('OWNER_DASHBOARD_TOKEN','')
@@ -958,6 +963,11 @@ class Handler(BaseHTTPRequestHandler):
                         if not DB_URL:execute(conn,'BEGIN IMMEDIATE')
                         status=settle_live_session(conn,event['data']['object']['id'])
                         if status=='unknown':return self.send(503,{'error':'Retry notification'})
+                elif event.get('type') in stripe_refunds.REFUND_EVENTS:
+                    with db() as conn:
+                        if not DB_URL:execute(conn,'BEGIN IMMEDIATE')
+                        if not stripe_refunds.sync_event(conn,sys.modules[__name__],event):
+                            return self.send(503,{'error':'Retry after payment confirmation'})
                 return self.send(200,{'ok':True})
             except (ValueError,TypeError,KeyError,AttributeError):return self.send(400,{'error':'Invalid event'})
             except Exception:return self.send(503,{'error':'Retry notification'})
@@ -1092,7 +1102,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200,{'ok':True})
             except (ValueError,TypeError):return self.send(400,{'error':'Invalid zone or fee'})
             except Exception:return self.send(503,{'error':'Unable to save zone'})
-        if path in ('/api/owner/order-confirm','/api/owner/order-payment','/api/owner/order-status','/api/owner/order-refund','/api/owner/order-link','/api/owner/order-email'):
+        if path in ('/api/owner/order-confirm','/api/owner/order-payment','/api/owner/order-status','/api/owner/order-refund','/api/owner/order-refund-sync','/api/owner/order-link','/api/owner/order-email'):
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
             if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
@@ -1106,6 +1116,7 @@ class Handler(BaseHTTPRequestHandler):
                         notice,order=prepare_order_notice(c,ref)
                     elif path.endswith('order-payment'):record_manual_payment(c,data)
                     elif path.endswith('order-refund'):record_manual_refund(c,data)
+                    elif path.endswith('order-refund-sync'):stripe_refunds.owner_sync(c,sys.modules[__name__],data)
                     elif path.endswith('order-link'):
                         if not isinstance(data,dict) or set(data)!={'reference'}:raise ValueError('Invalid link')
                         row=execute(c,'SELECT snapshot FROM commercial_orders WHERE reference=?',(data['reference'],)).fetchone()
