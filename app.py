@@ -576,7 +576,7 @@ class Handler(BaseHTTPRequestHandler):
             if owner and not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
             try:
                 with db() as c:rates=custom_quote.list_rates(c,execute)
-                return self.send(200,{'currency':'CAD','materials':rates if owner else [r for r in rates if r['is_extra']]})
+                return self.send(200,{'currency':'CAD','materials':rates if owner else [r for r in rates if r['is_extra']], 'usage_rates':custom_quote.usage_rates(rates)})
             except Exception:return self.send(503,{'error':'Material prices unavailable'})
         if path=='/api/owner/analytics':
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
@@ -793,10 +793,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0<length<=2048:return self.send(413,{'error':'Invalid request size'})
                 data=json.loads(self.rfile.read(length))
                 required={'kind','width','height','depth','sections','quantity','complexity'}
-                if not isinstance(data,dict) or not required<=set(data) or set(data)-required-{'extra_id','extra_quantity'}:raise ValueError('Invalid request')
+                if not isinstance(data,dict) or not required<=set(data) or set(data)-required-{'extra_id','extra_quantity','plan_confirmed','reference_photo_attached','usage','paintable_sqft','labor_hours'}:raise ValueError('Invalid request')
                 with db() as c:rates=custom_quote.list_rates(c,execute)
                 return self.send(200,custom_quote.make_estimate(data,rates))
-            except (ValueError,TypeError,KeyError):return self.send(400,{'error':'Invalid estimate details. Check the dimensions and try again.'})
+            except ValueError as e:return self.send(400,{'error':str(e)})
+            except (TypeError,KeyError):return self.send(400,{'error':'Invalid estimate details. Check the material quantities and try again.'})
             except Exception:return self.send(503,{'error':'Custom quote service unavailable'})
         if path=='/api/stripe/live-webhook':
             if not stripe_live.enabled() or not os.environ.get('STRIPE_LIVE_WEBHOOK_SECRET','').startswith('whsec_'):return self.send(503,{'error':'Webhook unavailable'})

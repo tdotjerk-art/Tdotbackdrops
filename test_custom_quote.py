@@ -3,69 +3,62 @@ import custom_quote
 
 class CustomQuoteTests(unittest.TestCase):
     def data(self,kind='arch',**kwargs):
-        return dict(kind=kind,complexity='simple',width=48,height=72,depth=16,sections=5,quantity=1,**kwargs)
-    def test_totals(self):
+        data=dict(kind=kind,complexity='simple',width=48,height=72,depth=16,sections=5,quantity=1,
+                  plan_confirmed=True,reference_photo_attached=False,usage={'ply_half':1},
+                  paintable_sqft=0,labor_hours=5)
+        data.update(kwargs)
+        return data
+    def test_no_guessed_materials(self):
         for kind in custom_quote.CATEGORIES:
             out=custom_quote.make_estimate(self.data(kind))
-            self.assertEqual(out['material_cents'],sum(r['total_cents'] for r in out['rows']))
-            self.assertEqual(out['total_cents'],out['material_cents']+out['labor_cents'])
+            self.assertEqual(len(out['rows']),1)
+            self.assertEqual(out['material_cents'],7298)
+            self.assertEqual(out['total_cents'],7298+25000)
+            self.assertEqual(out['selling_cents'],out['total_cents'])
+            self.assertEqual(out['hst_cents'],(out['selling_cents']*13+50)//100)
             self.assertTrue(out['estimate_only'])
-    def test_price_audit_and_margin(self):
-        for kind in custom_quote.CATEGORIES:
-            data=self.data(kind);data["complexity"]="detailed"
-            out=custom_quote.make_estimate(data)
-            cost=out["total_cents"]+out["incidentals_cents"]
-            self.assertEqual(out["selling_cents"],(cost*100+69)//70)
-            self.assertEqual(out["hst_cents"],(out["selling_cents"]*13+50)//100)
-            self.assertEqual(out["grand_total_cents"],out["selling_cents"]+out["hst_cents"])
-            self.assertTrue(all(r.get("source_url") for r in out["rows"]))
-        out=custom_quote.make_estimate(self.data("plinth"))
-        self.assertEqual(next(r["unit_cents"] for r in out["rows"] if "Flexiform" in r["name"]),7499)
-    def test_primer_waiver_under_150_square_feet(self):
-        for height, expected in [(179.99, True),(180, False),(180.01, False)]:
-            data=self.data("panel");data.update(width=60,height=height)
-            out=custom_quote.make_estimate(data)
-            self.assertEqual(out["primer_charge_waived"],expected)
-            self.assertEqual(any("Bulls Eye" in r["name"] for r in out["rows"]),not expected)
-            self.assertTrue(any("BEHR" in r["name"] for r in out["rows"]))
-            self.assertEqual(out["material_cents"],sum(r["total_cents"] for r in out["rows"]))
-    def test_primer_waiver_counts_whole_order_not_waste(self):
-        data=self.data("panel");data.update(width=48,height=72,quantity=3)
+    def test_photo_and_learning_tower_review(self):
+        for data in (self.data(reference_photo_attached=True),self.data(plan_confirmed=False),
+                     self.data("learning_tower"),self.data("other"),self.data(usage={}),
+                     self.data(usage={'unverified':1})):
+            with self.assertRaises(ValueError):custom_quote.make_estimate(data)
+    def test_screws_waived_and_prorated(self):
+        data=self.data(usage={'ply_half':1,'short_screws':6,'long_screws':4})
         out=custom_quote.make_estimate(data)
-        self.assertEqual(out["estimated_paintable_sqft"],144)
-        self.assertTrue(out["primer_charge_waived"])
-        data["quantity"]=4
+        self.assertEqual(out['material_cents'],7298)
+        self.assertTrue(all(r['included'] for r in out['rows'][1:]))
+        data['usage']['short_screws']=7
         out=custom_quote.make_estimate(data)
-        self.assertEqual(out["estimated_paintable_sqft"],192)
-        self.assertFalse(out["primer_charge_waived"])
-    def test_primer_waiver_all_design_types(self):
-        for kind in custom_quote.CATEGORIES:
-            data=self.data(kind);data.update(width=12,height=12,depth=12)
+        self.assertEqual(out['material_cents'],7298+49+58)
+    def test_actual_usage_not_packs(self):
+        data=self.data(usage={'ply_half':0.5,'bend':0.25,'frame':0.5,'glue':100,'paint':379,'sandpaper':2,'filler':17},paintable_sqft=20)
+        out=custom_quote.make_estimate(data)
+        self.assertEqual(out['material_cents'],3649+1875+325+274+515+240+152)
+        self.assertEqual(out['incidentals_cents'],0)
+        self.assertTrue(all(r.get('source_url') for r in out['rows']))
+    def test_primer_waiver_under_150(self):
+        for area,waived in [(149.99,True),(150,False),(150.01,False)]:
+            data=self.data(usage={'ply_half':1,'paint':379,'primer':378},paintable_sqft=area)
             out=custom_quote.make_estimate(data)
-            self.assertTrue(out["primer_charge_waived"])
-            self.assertFalse(any("Bulls Eye" in r["name"] for r in out["rows"]))
-            self.assertTrue(any("BEHR" in r["name"] for r in out["rows"]))
+            self.assertEqual(out['primer_charge_waived'],waived)
+            self.assertEqual(out['material_cents'],7298+515+(0 if waived else 500))
+    def test_no_paint_no_primer(self):
+        out=custom_quote.make_estimate(self.data())
+        self.assertEqual(len(out['rows']),1)
+        for data in (self.data(usage={'primer':10}),self.data(usage={'paint':10}),self.data(paintable_sqft=150)):
+            with self.assertRaises(ValueError):custom_quote.make_estimate(data)
     def test_invalid(self):
         for value in (0,-1,True,float('nan'),float('inf'),10**400):
-            data=self.data();data['width']=value
-            with self.assertRaises(ValueError):custom_quote.make_estimate(data)
-    def test_custom_dimensions_without_fixed_limits(self):
-        for kind in custom_quote.CATEGORIES:
-            data=self.data(kind)
-            data.update(width=240.5,height=180,depth=72)
-            out=custom_quote.make_estimate(data)
-            self.assertGreater(out['total_cents'],0)
-            data.update(width=5.125,height=9.5,depth=2.75)
-            self.assertGreater(custom_quote.make_estimate(data)['total_cents'],0)
-        data=self.data();data.update(width=999,height=200)
-        self.assertGreater(custom_quote.make_estimate(data)['total_cents'],0)
-        data.update(width=1e300,height=1e300)
+            with self.assertRaises(ValueError):custom_quote.make_estimate(self.data(width=value))
+        with self.assertRaises(ValueError):custom_quote.make_estimate(self.data(usage={'short_screws':0.5}))
+    def test_large_dimensions_and_whole_order_quantities(self):
+        data=self.data(width=240.5,height=180,quantity=3)
+        out=custom_quote.make_estimate(data)
+        self.assertEqual(out['material_cents'],7298)
+        self.assertEqual(out['labor_hours'],5)
+    def test_legacy_requests_fail_closed(self):
+        data=self.data();del data['plan_confirmed']
         with self.assertRaises(ValueError):custom_quote.make_estimate(data)
-    def test_other_design_requires_manual_review(self):
-        with self.assertRaises(ValueError):custom_quote.make_estimate(self.data('other'))
-    def test_quantity(self):
-        data=self.data();one=custom_quote.make_estimate(data);data['quantity']=2
-        self.assertEqual(custom_quote.make_estimate(data)['total_cents'],2*one['total_cents'])
 
 class MaterialPriceTests(unittest.TestCase):
     def test_migrates_existing_database_once(self):
@@ -102,7 +95,7 @@ class MaterialPriceTests(unittest.TestCase):
         custom_quote.save_rate(c,execute,{'action':'add','name':'Corrugated PVC','unit':'sheet','unit_cents':3000})
         rates=custom_quote.list_rates(c,execute); extra=rates[-1]
         data.update(extra_id=extra['id'],extra_quantity=3)
-        self.assertEqual(custom_quote.make_estimate(data,rates)['total_cents'],after['total_cents']+9000)
+        with self.assertRaises(ValueError):custom_quote.make_estimate(data,rates)
         custom_quote.save_rate(c,execute,{'action':'remove','id':extra['id']})
         with self.assertRaises(ValueError):
             custom_quote.make_estimate(data,custom_quote.list_rates(c,execute))
@@ -142,6 +135,9 @@ class MaterialPriceTests(unittest.TestCase):
                 self.assertEqual(call(owner,{'action':'add','name':'MDF','unit':'sheet','unit_cents':2500},True)[0],200)
                 extra=call('/api/custom-design/materials')[1]['materials'][0]
                 data.update(extra_id=extra['id'],extra_quantity=2)
-                self.assertEqual(call('/api/custom-design/estimate',data)[1]['total_cents'],result['total_cents']+5000)
+                self.assertEqual(call('/api/custom-design/estimate',data)[0],400)
+                self.assertTrue(call('/api/custom-design/materials')[1]['usage_rates'])
+                data=CustomQuoteTests().data(reference_photo_attached=True)
+                self.assertEqual(call('/api/custom-design/estimate',data)[0],400)
             finally:
                 server.shutdown();server.server_close();thread.join()

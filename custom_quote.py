@@ -1,6 +1,7 @@
 """Custom design estimates: local preview and owner-managed CAD rate card."""
 import math
 import secrets
+from decimal import Decimal, ROUND_CEILING
 
 # Canadian supplier listings checked 2026-12-19, before tax.
 # Pack quantities are conservative planning allowances, not a cutting list.
@@ -15,6 +16,7 @@ RATES = {
     "primer": ("Zinsser Bulls Eye 1-2-3 primer, 3.78 L", "can", 4997),
     "paint": ("BEHR Premium Plus Ultra Pure White semi-gloss, 3.79 L", "can", 5147),
     "sandpaper": ("Richard 120-grit 5-inch sanding sheets, 5 count", "pack", 599),
+    "filler": ("DAP Wood Pro natural wood filler, 170 g", "container", 1519),
     "labor": ("Cutting, fabrication, assembly and finishing", "hour", 5000),
 }
 SOURCES = {
@@ -27,6 +29,7 @@ SOURCES = {
     "glue": ("Ardec", "https://ardec.ca/en/p/518/titebond-ii-premium-wood-glue", 1295),
     "primer": ("Home Depot Canada", "https://www.homedepot.ca/product/1000123375", 4997),
     "paint": ("Home Depot Canada", "https://www.homedepot.ca/s/en/home/categories/decor/paint/interior-paints/behr-premium-plus-ultra-pure-white", 5147),
+    "filler": ("RONA", "https://www.rona.ca/en/product/dap-wood-pro-170-g-natural-latex-all-purpose-wood-filler-7079874288-04915193", 1519),
     "sandpaper": ("RONA", "https://www.rona.ca/en/product/richard-5-pack-120-grit-5-in-radial-sanding-sheets-18151-5-02715603", 599),
 }
 def source_details(key, cents):
@@ -36,7 +39,7 @@ def source_details(key, cents):
     status = "supplier listed" if cents == listed else ("budget above supplier listing" if cents > listed else "owner-set below supplier listing; review")
     return {"supplier":supplier, "source_url":url, "listed_cents":listed,
             "checked_on":"2026-12-19", "price_status":status}
-CATEGORIES = ("arch", "panel", "plinth", "bar", "cubby")
+CATEGORIES = ("arch", "layered_arch", "panel", "plinth", "bar", "cubby")
 LEVELS = ("simple", "detailed")
 def init(c, execute):
     execute(c, """CREATE TABLE IF NOT EXISTS custom_design_rates (
@@ -93,105 +96,97 @@ def save_rate(c, execute, data):
     else:
         raise ValueError("Invalid material request.")
 
+# Retail prices stay in the owner rate card. The estimate bills only the
+# confirmed consumed fraction of the package or sheet.
+USAGE = {
+    "ply_half": ("sheet", 1), "ply_threequarter": ("sheet", 1),
+    "frame": ("8-ft piece", 1), "bend": ("sheet", 1),
+    "short_screws": ("screw", 100), "long_screws": ("screw", 100),
+    "glue": ("mL", 473), "primer": ("mL", 3780), "paint": ("mL", 3790),
+    "sandpaper": ("sanding sheet", 5), "filler": ("g", 170),
+}
+WHOLE_UNITS = {"short_screws","long_screws","sandpaper"}
+def usage_rates(rates):
+    return [dict(r, usage_unit=USAGE[r["id"]][0], package_quantity=USAGE[r["id"]][1],
+                 whole_units=r["id"] in WHOLE_UNITS) for r in rates if r["id"] in USAGE]
+
 def make_estimate(data, rates=None):
-    prices = RATES if rates is None else {r["id"]:(r["name"],r["unit"],r["unit_cents"]) for r in rates}
-    extras = {} if rates is None else {r["id"]:r for r in rates if r["is_extra"]}
+    # No photograph inference, no guessed bill of materials or automatic photo quote.
+    if not isinstance(data,dict) or data.get("plan_confirmed") is not True or data.get("reference_photo_attached") is not False:
+        raise ValueError("A reference photo or unverified design requires T Dot Backdrops to review the material list first.")
     kind = data.get("kind")
-    level = data.get("complexity")
-    if kind not in CATEGORIES or level not in LEVELS:
-        raise ValueError("Choose a supported design type and complexity.")
-    def dim(name):
-        value = data.get(name)
-        if isinstance(value, bool) or not isinstance(value, (int,float)):
-            raise ValueError("Enter positive dimensions in inches.")
+    if kind not in CATEGORIES:
+        raise ValueError("This design requires manual review, including child-use and load-bearing products.")
+    if data.get("complexity") not in LEVELS:
+        raise ValueError("Choose a design detail.")
+    prices = RATES if rates is None else {r["id"]:(r["name"],r["unit"],r["unit_cents"]) for r in rates}
+    qty=data.get("quantity")
+    if type(qty) is not int or not 1<=qty<=10:
+        raise ValueError("Choose a quantity from 1 to 10.")
+    def number(value,label,zero=False):
+        if isinstance(value,bool) or type(value) not in (int,float):
+            raise ValueError("Enter a valid "+label+".")
         try:
-            value = float(value)
-        except (ValueError, OverflowError):
-            raise ValueError("Enter valid dimensions in inches.") from None
-        if not math.isfinite(value) or value <= 0:
-            raise ValueError("Enter positive dimensions in inches.")
-        return value
-    w, h = dim("width"), dim("height")
-    d = dim("depth") if kind in ("plinth","bar","cubby") else 0
-    # Guard numeric overflow only; there is no physical maximum dimension.
-    if not all(math.isfinite(v) for v in (w*h*100, w*d*100, h*d*100, (w+h+d)*100)):
-        raise ValueError("Measurements are too large for an automatic estimate.")
-    qty = data.get("quantity")
-    if type(qty) is not int or not 1 <= qty <= 10:
-        raise ValueError("Quantity must be between 1 and 10.")
-    sections = data.get("sections",5)
-    if kind == "cubby" and (type(sections) is not int or not 2 <= sections <= 10):
-        raise ValueError("Choose between 2 and 10 cubby compartments.")
-    face = w*h
-    # Primer waiver uses estimated actual paintable panel area, not purchased stock/waste.
-    # Like the finishing allowance, count both faces and all pieces in the order.
-    panel_area = face
-    # Conservative sheet allowance, not a cutting plan. 15% waste; standard 48 x 96 sheets.
-    sheets = lambda area: max(1, math.ceil(area*1.15/4608))
-    if kind in ("arch","panel"):
-        plywood = sheets(face)
-        plywood = max(plywood, min(math.ceil(w/48)*math.ceil(h/96), math.ceil(w/96)*math.ceil(h/48)))
-        items = {"ply_half":plywood,"frame":max(2,math.ceil((2*h+w+24)/96)) }
-        hours = 3 + face/1800
-        if kind=="arch" and level=="detailed":
-            items["bend"]=sheets(face*.30); panel_area += face*.30; hours+=2
-    elif kind=="plinth":
-        items={"ply_threequarter":sheets(2*w*d),"bend":sheets(2*(w+d)*h),"frame":max(2,math.ceil(4*h/96)) }
-        panel_area = 2*w*d + 2*(w+d)*h
-        hours=4+face/1800
-    elif kind=="bar":
-        items={"ply_threequarter":sheets(2*w*d),"ply_half":sheets((w+2*d)*h),"frame":max(3,math.ceil((4*h+4*w+4*d)/96)) }
-        panel_area = 2*w*d + (w+2*d)*h
-        hours=5+(w+2*d)*h/1800
-    else:
-        # Rectangular cubby: perimeter, one full-width shelf, vertical dividers, and backing. No engineered load rating.
-        items={"ply_threequarter":sheets(3*w*d+(sections+1)*h*d),"ply_half":sheets(face) }
-        panel_area = 3*w*d + (sections+1)*h*d + face
-        hours=4+sections*.7+face/2400
-    if level=="detailed": hours*=1.4
-    # Allow whole retail packages per unit, and paint both exposed sides of
-    # the sheet stock. 300 sq ft per gallon per coat, vs typical 400 sq ft.
-    sheet_count = sum(items.get(k, 0) for k in ("ply_half","ply_threequarter","bend"))
-    surface = sheet_count * 64
-    items.update({"short_screws":max(1,math.ceil(sheet_count/2)),
-                  "long_screws":max(1,math.ceil((items.get("frame",0)+sheet_count)/5)),
-                  "glue":max(1,math.ceil(sheet_count/3)),
-                  "paint":max(1,math.ceil(2*surface/300)),
-                  "sandpaper":max(1,math.ceil(sheet_count/2))})
-    project_area_sqft = panel_area * 2 * qty / 144
-    primer_waived = project_area_sqft < 150
-    if not primer_waived:
-        items["primer"] = max(1, math.ceil(surface/300))
+            d=Decimal(str(value))
+        except (ValueError,ArithmeticError):
+            raise ValueError("Enter a valid "+label+".") from None
+        if not d.is_finite() or d<0 or (not zero and d==0) or d>Decimal("1e15"):
+            raise ValueError("Enter a valid "+label+".")
+        return d
+    for field in ("width","height"):
+        number(data.get(field),field)
+    if kind in ("layered_arch","plinth","bar","cubby"):
+        number(data.get("depth"),"depth")
+    if kind=="cubby" and (type(data.get("sections")) is not int or not 2<=data["sections"]<=10):
+        raise ValueError("Choose the number of compartments.")
+    paintable=number(data.get("paintable_sqft"),"total paintable surface",True)
+    labor_hours=number(data.get("labor_hours"),"total labour hours")
+    usage=data.get("usage")
+    if not isinstance(usage,dict) or not usage or set(usage)-set(USAGE):
+        raise ValueError("Enter confirmed material quantities. Unlisted materials require review.")
+    confirmed={k:number(v,k,True) for k,v in usage.items()}
+    if not any(v>0 for v in confirmed.values()):
+        raise ValueError("Enter the material quantities from the cutting plan.")
+    for k in WHOLE_UNITS:
+        if k in confirmed and confirmed[k] != confirmed[k].to_integral_value():
+            raise ValueError("Screws and sanding sheets must be counted individually.")
+    if confirmed.get("paint",0)>0 and paintable<=0:
+        raise ValueError("Enter the total painted surface for the entire order.")
+    if confirmed.get("paint",0)==0 and paintable>0:
+        raise ValueError("Enter the amount of paint required, or set painted area to zero.")
+    if not confirmed.get("paint",0) and confirmed.get("primer",0):
+        raise ValueError("Primer is only charged on painted projects.")
+    if paintable>=150 and not confirmed.get("primer",0):
+        raise ValueError("Projects requiring paint at 150 sq ft or more must specify primer usage for review.")
+    if data.get("extra_id") or data.get("extra_quantity",0):
+        raise ValueError("Additional unverified materials require manual review.")
+    primer_waived=paintable<150
+    # Ten or fewer screws in the entire order are included, across screw types.
+    screw_count=sum(confirmed.get(k,0) for k in ("short_screws","long_screws"))
     rows=[]
-    for key, units in items.items():
-        label, unit, price = prices[key]; units*=qty
-        rows.append({"name":label,"unit":unit,"quantity":units,"unit_cents":price,"total_cents":units*price,**source_details(key,price)})
-    extra_id = data.get("extra_id", "")
-    extra_qty = data.get("extra_quantity", 0)
-    if not isinstance(extra_id,str) or type(extra_qty) is not int:
-        raise ValueError("Invalid additional material.")
-    if extra_id:
-        if extra_id not in extras or not 1 <= extra_qty <= 1000:
-            raise ValueError("Choose a valid additional material and quantity.")
-        label, unit, price = prices[extra_id]
-        rows.append({"name":label,"unit":unit,"quantity":extra_qty,"unit_cents":price,"total_cents":extra_qty*price,**source_details(extra_id,price)})
-    elif extra_qty != 0:
-        raise ValueError("Choose an additional material.")
-    material=sum(row["total_cents"] for row in rows)
-    labor_hours=math.ceil(hours*2)/2*qty
-    labor=round(labor_hours*prices["labor"][2])
-    # Separate unverified incidentals reserve (not a supplier price).
-    cost = material + labor
-    reserve = (material + 9) // 10
-    # 30% gross margin = cost / 0.70; round selling price UP to a cent.
-    selling = ((cost + reserve) * 100 + 69) // 70
-    hst = (selling * 13 + 50) // 100
-    if selling+hst > 9007199254740991:
+    def cents(v): return int(v.to_integral_value(rounding=ROUND_CEILING))
+    for k,(unit,pack_size) in USAGE.items():
+        n=confirmed.get(k,0)
+        if not n or (k=="primer" and primer_waived):
+            continue
+        label, retail_unit, price=prices[k]
+        amount=0 if k in ("short_screws","long_screws") and screw_count<=10 else cents(n*price/pack_size)
+        row={"name":label,"unit":unit,"quantity":float(n),"unit_cents":price,
+             "retail_unit":retail_unit,"package_quantity":pack_size,"total_cents":amount,
+             "included":amount==0,**source_details(k,price)}
+        rows.append(row)
+    material=sum(r["total_cents"] for r in rows)
+    labor=cents(labor_hours*prices["labor"][2])
+    cost=material+labor
+    # Cost-only planning estimate. No automatic profit or miscellaneous surcharge.
+    selling=cost
+    hst=(selling*13+50)//100
+    if selling+hst>9007199254740991:
         raise ValueError("Estimate is too large for an automatic calculation.")
-    return {"rows":rows,"material_cents":material,"labor_hours":labor_hours,
+    return {"rows":rows,"material_cents":material,"labor_hours":float(labor_hours),
             "labor_rate_cents":prices["labor"][2],"labor_cents":labor,"total_cents":cost,
-            "incidentals_cents":reserve,"gross_margin_percent":30,"selling_cents":selling,
-            "hst_cents":hst,"grand_total_cents":selling+hst,
-            "currency":"CAD","estimate_only":True,
-            "estimated_paintable_sqft":project_area_sqft,"primer_charge_waived":primer_waived,
-            "review_notice":"Supplier listings checked Dec 19, 2026; stock, exact materials, cutting yield, special hardware, labour, delivery and site requirements must be confirmed before any binding quote. Includes 15% sheet waste and a 10% material incidentals reserve; the reserve is a planning allowance, not a verified price. Primer is not charged when the estimated total paintable surface (both faces, all units, excluding waste) is under 150 sq ft."}
+            "incidentals_cents":0,"gross_margin_percent":0,"selling_cents":selling,
+            "hst_cents":hst,"grand_total_cents":selling+hst,"currency":"CAD",
+            "estimated_paintable_sqft":float(paintable),"primer_charge_waived":primer_waived,
+            "estimate_only":True,
+            "review_notice":"Cost estimate only, based on your confirmed whole-order material quantities and labour (not photo analysis). Supplier listings were checked Dec 19, 2026, not live stock or current price checks. T Dot Backdrops must verify the cut list, offcuts, safety, current supplier availability and final selling price before any order. Ten or fewer screws are included; primer is included for painted areas under 150 sq ft."}
