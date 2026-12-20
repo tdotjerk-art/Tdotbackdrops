@@ -4,6 +4,8 @@ from collections import Counter
 import custom_quote
 
 SUPPORTED = ('arch','panel','plinth','bar','cubby')
+# Standard fabrication assumptions; only decorative faces/shells, not structural certification.
+STANDARD_MATERIAL = {'arch':'ply_half','panel':'ply_half','plinth':'ply_threequarter','bar':'ply_threequarter','cubby':'ply_threequarter'}
 KERF = D('0.125')
 def ceil(n): return int(n.to_integral_value(rounding=ROUND_CEILING))
 def dim(data,key):
@@ -47,8 +49,9 @@ def estimate(data,rates=None):
         raise ValueError('This design needs a construction review or an itemized cutting list.')
     qty=data.get('quantity')
     if type(qty) is not int or not 1<=qty<=10: raise ValueError('Choose a quantity from 1 to 10.')
-    material=data.get('material')
-    if material not in ('ply_half','ply_threequarter'):raise ValueError('Select the plywood thickness.')
+    material=STANDARD_MATERIAL[kind]
+    if 'material' in data and data['material']!=material:
+        raise ValueError('Nonstandard material requires design review.')
     finish=data.get('finish')
     if finish not in ('raw','white'):raise ValueError('Choose unfinished or standard white.')
     t=D('0.5') if material=='ply_half' else D('0.75')
@@ -62,7 +65,7 @@ def estimate(data,rates=None):
     if kind in ('arch','panel'):
         if kind=='arch' and h<w/2:raise ValueError('A semicircular arch needs a height at least half its width.')
         part('Solid arch blank' if kind=='arch' else 'Rectangular panel',w,h)
-        description='Single flat plywood face; solid arch has a rounded top. No stand, bracing, hinges or mounting hardware.'
+        description=('Single flat solid arch face with rounded top.' if kind=='arch' else 'Single flat rectangular plywood face.')+' No stands, bracing, hinges or mounting hardware.'
     elif kind=='plinth':
         part('Top',w,d);part('Front and back',w,h-t,2);part('Sides',d-2*t,h-t,2)
         joint=4*(h-t)+2*(w+d)
@@ -106,8 +109,9 @@ def estimate(data,rates=None):
                  paintable_sqft=float(painted),labor_hours=float(hours))
     result=custom_quote.make_estimate(payload,rates)
     result['template_description']=description
+    result['standard_material']=material
     result['cut_list']=[{'name':name,'width':float(a),'height':float(b),'quantity':n*qty} for (name,a,b),n in Counter(parts).items()]
-    result['review_notice']=('Automatic estimate for the selected standard construction only; the photo was not analyzed. '
+    result['review_notice']=('Automatic estimate for the selected standard construction only; the photo was not analyzed. Plywood thickness is selected by the standard construction formula, not the customer. '
         'Sheet count uses a feasible rectangular cut layout with a 1/8-inch kerf; offcuts are not credited unless reusable stock is confirmed. '
         'Estimated labour uses 1 hr setup/handling per unit, 0.4 hr per cut part, 0.3 hr extra per arch and 35 sq ft/hr for painting, rounded up to 15 minutes. '
         'Joined designs include provisional screw/glue consumption; finish is two white coats on both faces using manufacturer low-end coverage. '

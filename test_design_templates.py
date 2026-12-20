@@ -3,7 +3,7 @@ import design_templates as d
 from decimal import Decimal as D
 
 def sample(**kwargs):
-    p=dict(kind='panel',complexity='simple',width=48,height=72,depth=16,sections=5,quantity=1,material='ply_half',finish='raw',template_confirmed=True)
+    p=dict(kind='panel',complexity='simple',width=48,height=72,depth=16,sections=5,quantity=1,finish='raw',template_confirmed=True)
     p.update(kwargs)
     return p
 
@@ -19,6 +19,13 @@ class AutoTemplateTests(unittest.TestCase):
         self.assertEqual(d.sheets([(D(20),D(40))]*4),1)
         self.assertEqual(d.sheets([(D(24),D(96))]*2),2)
         self.assertEqual(d.sheets([(D(95),D(47))]),1)
+    def test_material_selected_by_server(self):
+        for kind in d.SUPPORTED:
+            result=d.estimate(sample(kind=kind,width=36,height=36,depth=16))
+            chosen=d.STANDARD_MATERIAL[kind]
+            self.assertEqual(result['standard_material'],chosen)
+            self.assertTrue(result['rows'][0]['name'].startswith('1/2' if kind in ('arch','panel') else '3/4'))
+        with self.assertRaises(ValueError):d.estimate(sample(kind='bar',material='ply_half'))
     def test_all_templates(self):
         for kind in d.SUPPORTED:
             r=d.estimate(sample(kind=kind,width=36,height=36,depth=16,finish='white'))
