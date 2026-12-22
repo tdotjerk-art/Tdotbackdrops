@@ -8,6 +8,7 @@ import instant_checkout
 import custom_quote
 import design_templates
 import quote_history
+import exact_designs
 import supplier_verify
 import business_ops
 import storefront_extras
@@ -72,6 +73,7 @@ def init():
         init_inventory(c)
         accounts.init_accounts(c,execute)
         quote_history.init(c,execute)
+        exact_designs.init(c,execute)
         supplier_verify.init(c,execute)
         execute(c,'CREATE TABLE IF NOT EXISTS delivery_zones (prefix TEXT PRIMARY KEY, label TEXT NOT NULL, sale_fee INTEGER NOT NULL CHECK(sale_fee>=0), rental_fee INTEGER NOT NULL CHECK(rental_fee>=0), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))')
         execute(c,"CREATE TABLE IF NOT EXISTS commercial_requests (reference TEXT PRIMARY KEY, request_key TEXT UNIQUE NOT NULL, created_at BIGINT NOT NULL, contact_name TEXT NOT NULL, email TEXT NOT NULL, quotation TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('new','contacted','closed')), notice_status TEXT NOT NULL DEFAULT 'pending')")
@@ -646,6 +648,18 @@ class Handler(BaseHTTPRequestHandler):
                     rows=execute(c,"SELECT reference,created_at,project,estimate FROM custom_quote_history WHERE customer_id=? AND event='estimated' ORDER BY created_at DESC LIMIT 100",(uid,)).fetchall()
                 return self.send(200,{'estimates':[dict(reference=r[0],created_at=r[1],project=json.loads(r[2]),total=json.loads(r[3])['grand_total_cents']) for r in rows]})
             except Exception:return self.send(503,{'error':'Estimate history unavailable'})
+        if path in ('/api/owner/design-requests','/api/owner/design-photo'):
+            if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            try:
+                q=parse_qs(urlsplit(self.path).query)
+                with db() as c:
+                    if path.endswith('/design-photo'):
+                        image=exact_designs.owner_photo(c,execute,q.get('reference',[''])[0])
+                        if not image:return self.send(404,{'error':'Photo unavailable'})
+                        return self.send(200,image,'image/jpeg')
+                    return self.send(200,exact_designs.owner_list(c,execute,int(q.get('offset',['0'])[0])))
+            except ValueError as e:return self.send(400,{'error':str(e)})
+            except Exception:return self.send(503,{'error':'Design requests unavailable'})
         if path=='/api/owner/custom-quote-history':
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
             try:
@@ -892,6 +906,31 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200,{'ok':True})
             except (ValueError,TypeError):return self.send(400,{'error':'Invalid operation'})
             except Exception:return self.send(503,{'error':'Unable to save the record'})
+        if path in ('/api/custom-design/submit','/api/custom-design/status','/api/owner/design-quote'):
+            owner=path.startswith('/api/owner/')
+            if owner and not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            if not owner:
+                key='exact-design:'+path+':'+self.client_address[0]
+                with MUTEX:
+                    now=time.monotonic()
+                    prior=[t for t in RATE[key] if now-t<600]
+                    if len(prior)>=(12 if path.endswith('/submit') else 90):return self.send(429,{'error':'Please try again later.'})
+                    RATE[key]=prior+[now]
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=(1410000 if path.endswith('/submit') else 8192):return self.send(413,{'error':'Request is too large'})
+                data=json.loads(self.rfile.read(length))
+                if not isinstance(data,dict):raise ValueError('Invalid request.')
+                with db() as c:
+                    if owner:result=exact_designs.publish(c,execute,data)
+                    elif path.endswith('/submit'):result=exact_designs.submit(c,execute,data)
+                    else:result=exact_designs.lookup(c,execute,data.get('reference'))
+                if result is None:return self.send(404,{'error':'Design request not found.'})
+                return self.send(201 if path.endswith('/submit') else 200,result)
+            except (ValueError,TypeError,KeyError) as e:return self.send(400,{'error':str(e)})
+            except Exception:return self.send(503,{'error':'Design request service unavailable.'})
         if path=='/api/owner/custom-build-estimate':
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
