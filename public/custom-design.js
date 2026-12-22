@@ -36,6 +36,8 @@
       ...(kind==='cubby'?['Compartments: '+field('cq-sections')]:[]),
       'Finish: '+(customFinish?field('cq-custom-colour'):$('cq-finish').selectedOptions[0].text),
       'Quantity: '+field('cq-qty'),'Notes: '+(field('cq-notes')||'None'),'Please attach your reference photo if available.'];
+    $('cq-ai-consent-label').hidden=!$('cq-file').files.length;
+    $('cq-review').textContent=$('cq-file').files.length?'Get my photo estimate':'Submit my design for a quote';
     $('cq-review').disabled=sending||!!$('cq-file').files.length&&!photoReady;
   }
   const dimensionIds=['cq-width','cq-height','cq-depth','cq-opening'];
@@ -56,7 +58,7 @@
     }
     $('cq-feet-live').textContent=lines.join(' · ')||'Enter your measurements to see them in feet and inches.';
   }
-  form.addEventListener('input',e=>{const reviewFields=['cq-notes','cq-contact','cq-consent'].includes(e.target.id), wasOpen=$('cq-review-details').open;if(!reviewFields)invalidate();fields();if(reviewFields)$('cq-review-details').open=wasOpen;updateDimensions();});
+  form.addEventListener('input',e=>{const reviewFields=['cq-notes','cq-contact','cq-consent','cq-ai-consent'].includes(e.target.id), wasOpen=$('cq-review-details').open;if(!reviewFields)invalidate();fields();if(reviewFields)$('cq-review-details').open=wasOpen;updateDimensions();});
   $('cq-kind').addEventListener('change',()=>{fields();updateDimensions();});
   fields();updateDimensions();
   $('cq-file').addEventListener('change',async()=>{
@@ -71,7 +73,7 @@
       canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
       const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
       canvas.hidden=false;photoReady=true;fields();
-      status('cq-photo-status','Photo ready. Submit the exact design for a quote.');
+      status('cq-photo-status','Photo ready. Enter approximate width and height to estimate this exact design.');
     }catch{status('cq-photo-status','Unable to preview that photo. Try JPEG or PNG.');}
   });
   async function post(url,data){
@@ -123,17 +125,26 @@
       if(image.length>1300000)image=$('cq-preview').toDataURL('image/jpeg',0.68).split(',')[1]||'';
       if(!image||image.length>1400000){status('cq-request-status','Choose a smaller photo.');return;}
     }
-    const data={...basePayload(),kind:field('cq-kind')||'other',finish:field('cq-finish')==='custom'?field('cq-custom-colour'):field('cq-finish'),notes:field('cq-notes'),email:field('cq-contact'),consent:true,image};
+    const data={...basePayload(),kind:field('cq-kind')||'other',finish:field('cq-finish')==='custom'?field('cq-custom-colour'):field('cq-finish'),notes:field('cq-notes'),email:field('cq-contact'),consent:true,ai_consent:$('cq-ai-consent').checked,image};
     for(const [key,id] of [['depth','cq-depth-label'],['opening_width','cq-opening-label'],['sections','cq-sections-label']])if($(id).hidden)delete data[key];
-    sending=true;$('cq-review').disabled=true;status('cq-request-status','Submitting your exact design…');
-    try{const result=await post('/api/custom-design/submit',data);$('cq-track-reference').value=result.reference;$('cq-track-panel').open=true;status('cq-request-status','Design received: '+result.reference+'. Save this private reference to check your quote. No payment has been taken.');status('cq-track-result','Awaiting review of your submitted design.');}
+    sending=true;$('cq-review').disabled=true;status('cq-request-status',image&&data.ai_consent?'Analyzing your design and estimating materials and labour…':'Submitting your exact design…');
+    try{const result=await post('/api/custom-design/submit',data);$('cq-track-reference').value=result.reference;$('cq-track-panel').open=true;status('cq-request-status','Design received: '+result.reference+'. Save this private reference to check your quote. No payment has been taken.');showPhotoQuote(result);$('cq-track-panel').scrollIntoView({block:'nearest',behavior:'smooth'});}
     catch(e){status('cq-request-status',e.message);}
     finally{sending=false;fields();}
   });
+  function showPhotoQuote(out){
+    const node=$('cq-track-result');node.replaceChildren();
+    if(out.status==='estimated'&&out.estimate){
+      const e=out.estimate;
+      const heading=document.createElement('strong');heading.textContent='Estimated total: '+money(e.grand_total_cents)+' CAD (including HST)';node.append(heading);
+      const lines=[e.description,'Materials: '+money(e.material_cents),'Fabrication and finishing: '+money(e.labor_cents),'Before HST: '+money(e.selling_cents),'HST: '+money(e.hst_cents),...e.rows.filter(r=>r.name.includes('bending plywood')).map(r=>'Flexible plywood included: '+money(r.total_cents)),'Photo-based estimate only. Final price, dimensions, safety, delivery and availability require confirmation. No payment taken.'];
+      for(const line of lines){node.append(document.createElement('br'),document.createTextNode(line));}
+    }else status('cq-track-result',out.status==='quoted'?'Quote for '+out.reference+': '+money(out.quote_cents)+' before HST; HST '+money(out.hst_cents)+'; total '+money(out.quote_cents+out.hst_cents)+'. '+(out.quote_notes||''):'Automatic pricing is unavailable for this submission. Your exact design is saved for review.');
+  }
   $('cq-track-button').addEventListener('click',async()=>{
     const reference=field('cq-track-reference').trim().toUpperCase();if(!reference){status('cq-track-result','Enter your private design reference.');return;}
     $('cq-track-button').disabled=true;
-    try{const out=await post('/api/custom-design/status',{reference});status('cq-track-result',out.status==='quoted'?'Quote for '+out.reference+': '+money(out.quote_cents)+' before HST; HST '+money(out.hst_cents)+'; total '+money(out.quote_cents+out.hst_cents)+'. '+(out.quote_notes||''):'Your exact design is awaiting review.');}
+    try{const out=await post('/api/custom-design/status',{reference});showPhotoQuote(out);}
     catch(e){status('cq-track-result',e.message);}
     finally{$('cq-track-button').disabled=false;}
   });

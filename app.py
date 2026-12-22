@@ -9,6 +9,7 @@ import custom_quote
 import design_templates
 import quote_history
 import exact_designs
+import photo_estimate
 import supplier_verify
 import business_ops
 import storefront_extras
@@ -927,6 +928,9 @@ class Handler(BaseHTTPRequestHandler):
                     if owner:result=exact_designs.publish(c,execute,data)
                     elif path.endswith('/submit'):result=exact_designs.submit(c,execute,data)
                     else:result=exact_designs.lookup(c,execute,data.get('reference'))
+                if path.endswith('/submit') and result.get('has_photo') and data.get('ai_consent') is True:
+                    estimate=photo_estimate.attempt(db,execute,result['reference'])
+                    if estimate:result.update(status='estimated',estimate=estimate)
                 if result is None:return self.send(404,{'error':'Design request not found.'})
                 return self.send(201 if path.endswith('/submit') else 200,result)
             except (ValueError,TypeError,KeyError) as e:return self.send(400,{'error':str(e)})

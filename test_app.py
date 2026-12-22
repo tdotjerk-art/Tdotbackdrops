@@ -780,3 +780,25 @@ class ProductionTimeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 production_business_days(invalid)
 
+
+
+import unittest
+from photo_estimate import price
+from custom_quote import USAGE,RATES
+class PhotoEstimateTests(unittest.TestCase):
+    def setUp(self):
+        self.p={'width':48,'height':84,'quantity':1,'kind':'other','finish':'white'}
+        self.rates=[{'id':k,'name':n,'unit':u,'unit_cents':c} for k,(n,u,c) in RATES.items()]
+        self.result={'suitable':True,'curved_skin':True,'description':'Layered curved backdrop','labor_hours':5,'paintable_sqft':65,'usage':dict.fromkeys(USAGE,0)}
+        self.result['usage'].update(ply_half=2,bend=1,paint=500,short_screws=8)
+    def test_bending_ply_and_labour(self):
+        e=price(self.result,self.p,self.rates)
+        self.assertEqual(e['labor_cents'],25000)
+        self.assertTrue(any(r['total_cents']==7499 and 'bending plywood' in r['name'] for r in e['rows']))
+        self.assertEqual(e['grand_total_cents'],e['selling_cents']+e['hst_cents'])
+    def test_missing_bend_rejected(self):
+        self.result['usage']['bend']=0
+        with self.assertRaises(ValueError):price(self.result,self.p,self.rates)
+    def test_unfit_rejected(self):
+        self.result['suitable']=False
+        with self.assertRaises(ValueError):price(self.result,self.p,self.rates)
