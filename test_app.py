@@ -6,12 +6,12 @@ class QuoteTests(unittest.TestCase):
         r=quote({'mode':'sale','items':[{'id':'BP02-L','qty':2}]});self.assertEqual(r['subtotal'],71998);self.assertFalse(r['payments_enabled'])
     def test_classic_arch_trio(self):
         items=[{'id':'BP02-'+size,'qty':1} for size in ('S','M','L')]
-        self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],84999)
+        self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],59999)
         self.assertEqual(quote({'mode':'rental','event_date':'2099-01-01','items':items})['subtotal'],19500)
         items[0]['qty']=2
-        self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],109998)
+        self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],84998)
         items[0]['colour']='002'
-        self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],121996)
+        self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],96996)
         self.assertEqual(quote({'mode':'sale','items':items[:2]})['subtotal'],91995)
     def test_market_audit_prices(self):
         for pid,sale,rent in [('BP01-S',22999,4500),('BP01-M',27999,6500),('BP01-L',32999,8500),('CS-S',11999,3000),('CS-M',14999,3500),('CS-L',17999,4000),('PB01',54999,10999),('CW01',54999,14900),('CC01',89999,17500),('WS01',14999,3500),('BP03',74999,19999)]:
@@ -29,7 +29,7 @@ class QuoteTests(unittest.TestCase):
         self.assertEqual(quote({'mode':'rental','event_date':'2099-01-01','items':items})['subtotal'],23498)
     def test_event_package_totals(self):
         arches=['BP02-S','BP02-M','BP02-L']; cakes=['CS-S','CS-M','CS-L']
-        for ids,sale,rent in [(arches+cakes+['CW01','WS01'],199994,48400),(arches+cakes+['CC01'],219995,47500),(arches+cakes+['WS01'],144995,33500),(['BP01-L','PB01','WS01'],102997,22999)]:
+        for ids,sale,rent in [(arches+cakes+['CW01','WS01'],174994,48400),(arches+cakes+['CC01'],194995,47500),(arches+cakes+['WS01'],119995,33500),(['BP01-L','PB01','WS01'],102997,22999)]:
             items=[{'id':pid,'qty':1} for pid in ids]
             self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],sale)
             self.assertEqual(quote({'mode':'rental','event_date':'2099-01-01','items':items})['subtotal'],rent)
