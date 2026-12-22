@@ -892,6 +892,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200,{'ok':True})
             except (ValueError,TypeError):return self.send(400,{'error':'Invalid operation'})
             except Exception:return self.send(503,{'error':'Unable to save the record'})
+        if path=='/api/owner/custom-build-estimate':
+            if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
+            if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send(415,{'error':'JSON required'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=8192:raise ValueError('Invalid request')
+                data=json.loads(self.rfile.read(length))
+                with db() as c:result=custom_quote.make_estimate(data,custom_quote.list_rates(c,execute))
+                return self.send(200,result)
+            except (ValueError,TypeError,KeyError) as e:return self.send(400,{'error':str(e)})
+            except Exception:return self.send(503,{'error':'Unable to calculate build cost'})
         if path=='/api/owner/material-prices':
             if not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
             if self.headers.get('Origin')!='https://'+self.headers.get('Host',''):return self.send(403,{'error':'Origin rejected'})

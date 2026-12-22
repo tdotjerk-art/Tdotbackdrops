@@ -2,7 +2,7 @@
 const el=id=>document.getElementById(id);let token='',generation=0;
 function node(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n}
 async function api(path,data){const r=await fetch(path,{method:data?'POST':'GET',headers:{Authorization:'Bearer '+token,...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{})});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');return d}
-function logout(){materialStatus.textContent='';generation++;token='';el('token').value='';el('panel').hidden=true;el('login').hidden=false;for(const id of ['stock','allocations','estimates','pilot-records','commercial-records','delivery-zone-records','order-records','analytics-results','material-price-records','custom-quote-records','finance-records','extras-records'])el(id).replaceChildren();}
+function logout(){privateCalcForm.replaceChildren();privateResult.replaceChildren();privateCalc.open=false;materialStatus.textContent='';generation++;token='';el('token').value='';el('panel').hidden=true;el('login').hidden=false;for(const id of ['stock','allocations','estimates','pilot-records','commercial-records','delivery-zone-records','order-records','analytics-results','material-price-records','custom-quote-records','finance-records','extras-records'])el(id).replaceChildren();}
 async function load(){const g=generation;const d=await api('/api/owner/overview');if(g!==generation)return;el('panel').hidden=false;el('login').hidden=true;el('stock').replaceChildren();renderSaleStock(d.inventory);setupPilot(d.inventory,g);loadCommercial(g);loadZones(g);loadOrders(g);loadAnalytics(g);loadMaterialPrices(g);loadCustomQuoteHistory(g,0);loadFinances(g);loadExtras(g);for(const p of d.inventory){const card=node('article');card.className='product';const field=node('input');field.type='number';field.min='0';field.max='10000';field.step='1';field.value=p.quantity??'';field.setAttribute('aria-label',p.name+' quantity');const b=node('button','Save quantity');b.onclick=async()=>{if(!field.value||!field.checkValidity()){el('message').textContent='Enter a valid whole quantity.';return}b.disabled=true;try{await api('/api/owner/inventory',{id:p.id,quantity:Number(field.value)});if(g!==generation)return;el('message').textContent='Inventory saved.';await load()}catch(e){if(g===generation)el('message').textContent=e.message}finally{b.disabled=false}};card.append(node('h3',p.name),node('p',p.id),field,b);if(Number.isInteger(p.sale)&&Number.isInteger(p.rental)){const prices=node('details');prices.className='size-disclosure';prices.append(node('summary','Edit selling and rental prices'));const fields={};for(const [key,title] of [['sale','Selling price (CAD)'],['rental','Daily rental price (CAD)']]){const label=node('label',title);const input=node('input');input.type='number';input.min='0.01';input.max='1000000';input.step='0.01';input.value=(p[key]/100).toFixed(2);input.required=true;label.append(input);prices.append(label);fields[key]=input}const save=node('button','Save prices');save.type='button';save.onclick=async()=>{if(Object.values(fields).some(f=>!f.checkValidity())){el('message').textContent='Enter valid positive prices.';return}save.disabled=true;try{await api('/api/owner/prices',{id:p.id,sale:Math.round(Number(fields.sale.value)*100),rental:Math.round(Number(fields.rental.value)*100)});if(g!==generation)return;el('message').textContent='Prices saved. Refresh the storefront to see updated prices.';await load()}catch(e){if(g===generation)el('message').textContent=e.message}finally{save.disabled=false}};prices.append(save);card.append(prices)}el('stock').append(card)}for(const [id,rows] of [['allocations',d.allocations],['estimates',d.estimates]]){el(id).replaceChildren();if(!rows.length)el(id).append(node('p','No records.'));for(const row of rows)el(id).append(node('p',id==='estimates'?row[0]+' · '+row[1]+' · CAD $'+(row[2]/100).toFixed(2)+' · '+(row[3]||'No date')+' · '+row[4]+(row[5]?' · '+row[5]:''):row.map(v=>v??'—').join(' · ')))}}
 el('login').onsubmit=async e=>{e.preventDefault();generation++;token=el('token').value;el('token').value='';try{await load();el('message').textContent='Signed in.'}catch(err){logout();el('message').textContent=err.message}};
 el('logout').onclick=()=>{logout();el('message').textContent='Signed out.'};
@@ -101,6 +101,36 @@ const materialSection=node('section'),materialRecords=node('div'),materialStatus
 materialRecords.id='material-price-records';materialStatus.setAttribute('role','status');
 materialSection.append(node('h2','Material Price Manager'),node('p','Custom design calculator rates in Canadian dollars (CAD), before HST. These do not change your product sale or rental prices.'),materialStatus,materialRecords);
 el('panel').insertBefore(materialSection,el('panel').querySelector('#stock').previousElementSibling.previousElementSibling);
+
+const privateCalc=node('details'),privateCalcForm=node('form'),privateResult=node('div');
+privateResult.setAttribute('role','status');
+privateCalc.append(node('summary','Private custom build calculator'),node('p','Enter confirmed materials and shop time. Customers never have to fill this in.'),privateCalcForm,privateResult);
+materialSection.insertBefore(privateCalc,materialStatus);
+function buildPrivateCalculator(rates){
+ privateCalcForm.replaceChildren();privateResult.replaceChildren();
+ const fields={},usage={};
+ function numField(key,label,value,step='any',min='0'){
+  const l=node('label',label),i=node('input');i.type='number';i.step=step;i.min=min;i.value=value;i.required=true;l.append(i);privateCalcForm.append(l);fields[key]=i;return i;
+ }
+ const kind=node('select');for(const [id,name] of [['arch','Flat solid arch'],['open_arch','Flat open arch'],['layered_arch','3D layered arch'],['panel','Flat panel'],['plinth','Decorative pedestal (including round)'],['bar','Portable bar'],['cubby','Storage cubby']]){const x=node('option',name);x.value=id;kind.append(x)}
+ const kl=node('label','Design');kl.append(kind);privateCalcForm.append(kl);
+ for(const [key,label,val] of [['width','Width (inches)','48'],['height','Height (inches)','72'],['depth','Depth (inches)','12']])numField(key,label,val,'any','0.001');
+ const sections=numField('sections','Compartments (for cubby)','5','1','2');sections.max='10';
+ const qty=numField('quantity','Quantity','1','1','1');qty.max='10';
+ privateCalcForm.append(node('h3','Materials for the entire order'));
+ for(const rate of rates){usage[rate.id]=numField('usage-'+rate.id,rate.name+' — '+rate.usage_unit+' · CAD '+(rate.unit_cents/100).toFixed(2)+' per '+rate.unit,'0',rate.whole_units?'1':'any')}
+ numField('paintable_sqft','Total painted surface (sq ft)','0');
+ numField('labor_hours','Total labour hours','','any','0.01');
+ const submit=node('button','Calculate private build cost');submit.type='submit';privateCalcForm.append(submit);
+ privateCalcForm.onsubmit=async e=>{e.preventDefault();if(!privateCalcForm.reportValidity())return;const g=generation;submit.disabled=true;privateResult.replaceChildren();try{
+  const get=k=>Number(fields[k].value),data={kind:kind.value,width:get('width'),height:get('height'),depth:get('depth'),sections:get('sections'),quantity:get('quantity'),complexity:'detailed',plan_confirmed:true,reference_photo_attached:false,usage:Object.fromEntries(Object.entries(usage).map(([k,input])=>[k,Number(input.value)])),paintable_sqft:get('paintable_sqft'),labor_hours:get('labor_hours')};
+  const result=await api('/api/owner/custom-build-estimate',data);if(g!==generation)return;
+  for(const row of result.rows)privateResult.append(node('p',row.name+' · '+row.quantity+' '+row.unit+' · CAD '+(row.total_cents/100).toFixed(2)));
+  for(const [label,key] of [['Materials','material_cents'],['Labour','labor_cents'],['Build cost','total_cents'],['HST','hst_cents'],['Total including HST','grand_total_cents']])privateResult.append(node('p',label+': CAD '+(result[key]/100).toFixed(2)));
+  privateResult.append(node('p',result.review_notice));
+ }catch(err){if(g===generation)privateResult.textContent=err.message}finally{submit.disabled=false}};
+}
+
 function materialPriceInput(parent, initial){
   const field=amountField('Unit price (CAD)',parent,initial);field.min='.01';field.max='10000';return field;
 }
@@ -109,6 +139,7 @@ async function loadMaterialPrices(g){
   try{
     const d=await api('/api/owner/material-prices');if(g!==generation)return;
     materialRecords.replaceChildren();
+    buildPrivateCalculator(d.usage_rates||[]);
     for(const m of d.materials){
       const f=node('form');f.className='product';f.append(node('h3',m.name),node('p','Per '+m.unit+(m.is_extra?' · Optional additional material':'')));
       if(m.source_url){const p=node('p',m.price_status+' · CAD $'+(m.listed_cents/100).toFixed(2)+' listed · '+m.checked_on+(m.last_attempt?' · last automatic attempt '+m.last_attempt:'')+' · ');const a=node('a',m.supplier);a.href=m.source_url;a.target='_blank';a.rel='noopener noreferrer';p.append(a);f.append(p);}else f.append(node('p',m.price_status||'Owner-entered rate'));
@@ -124,13 +155,13 @@ async function loadMaterialPrices(g){
       };f.append(remove);}
       materialRecords.append(f);
     }
-    const add=node('form');add.className='product';add.append(node('h3','Add a material'),node('p','Optional extras customers can add to an estimate.'));
+    const add=node('form');add.className='product';add.append(node('h3','Add a material'),node('p','Optional extra materials for the business rate card.'));
     function stringField(label,max,placeholder){const l=node('label',label),i=node('input');i.required=true;i.maxLength=max;i.placeholder=placeholder;l.append(i);add.append(l);return i}
     const name=stringField('Material name',100,'Corrugated PVC, 4 × 8 ft'),unit=stringField('Unit',30,'sheet');
     const price=materialPriceInput(add,'');const button=node('button','Add material');button.type='submit';add.append(button);
     add.onsubmit=async e=>{e.preventDefault();button.disabled=true;
       try{await api('/api/owner/material-prices',{action:'add',name:name.value,unit:unit.value,unit_cents:Math.round(Number(price.value)*100)});
-        if(g===generation){await loadMaterialPrices(g);if(g===generation)materialStatus.textContent='Material added to the customer calculator.'}}
+        if(g===generation){await loadMaterialPrices(g);if(g===generation)materialStatus.textContent='Material added to the business rate card.'}}
       catch(err){if(g===generation)materialStatus.textContent=err.message}finally{button.disabled=false}
     };materialRecords.append(add);
   }catch(e){if(g===generation)materialStatus.textContent=e.message}

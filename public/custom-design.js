@@ -2,7 +2,6 @@
   const $=id=>document.getElementById(id);
   const form=$('cq-form'); if(!form)return;
   let estimateText='', estimateRef='', pdfData='', generation=0, estimateRevision=0;
-  let detailedRates=[];
   const money=c=>new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'}).format(c/100);
   const status=(id,msg)=>{$(id).textContent=msg;};
   const field=id=>$(id).value;
@@ -24,24 +23,19 @@
     $('cq-opening-label').hidden=kind!=='open_arch';$('cq-opening').required=kind==='open_arch'&&automatic;
     $('cq-custom-colour-label').hidden=!customFinish;
     $('cq-auto-panel').hidden=!automatic;
-    const bendVisible=!!kind&&!['learning_tower','other'].includes(kind)&&!customFinish;
-    $('cq-bend-label').hidden=!bendVisible;
-    $('cq-use-bend').disabled=!bendVisible;
-    $('cq-use-bend').required=bendVisible&&kind==='layered_arch';
-    $('cq-detailed-panel').hidden=!(kind&& !['learning_tower','other'].includes(kind)&& !automatic && !customFinish);
     $('cq-template-description').textContent=templates[kind]||'';
     $('cq-auto-submit').disabled=busy||!automatic;
     $('cq-review-details').open=!!kind&&!automatic;
     $('cq-depth-label').hidden=!depth; $('cq-depth').required=depth&&automatic;
     $('cq-sections-label').hidden=kind!=='cubby'; $('cq-sections').required=kind==='cubby'&&automatic;
     ['cq-width','cq-height','cq-qty'].forEach(id=>$(id).required=automatic);
-    status('cq-status',kind&&!automatic?'This design or finish needs a custom review. We will calculate the materials and cost for you.':'');
+    status('cq-status',kind&&!automatic?'We will calculate this custom design for you. No material knowledge is needed.':'');
     const details=['Custom design review','Design: '+($('cq-kind').selectedOptions[0]?.text||'Not selected'),
       'Width: '+(field('cq-width')||'not entered')+' in','Height: '+(field('cq-height')||'not entered')+' in',
       ...(depth?['Depth: '+(field('cq-depth')||'not entered')+' in']:[]),
       ...(kind==='cubby'?['Compartments: '+field('cq-sections')]:[]),
       'Finish: '+(customFinish?field('cq-custom-colour'):$('cq-finish').selectedOptions[0].text),
-      'Quantity: '+field('cq-qty'),'Please attach your reference photo if available.'];
+      'Quantity: '+field('cq-qty'),'Notes: '+(field('cq-notes')||'None'),'Please attach your reference photo if available.'];
     $('cq-review').href='mailto:tdotbackdrops@gmail.com?subject='+encodeURIComponent('Custom design review')+'&body='+encodeURIComponent(details.join('\n'));
   }
   const dimensionIds=['cq-width','cq-height','cq-depth','cq-opening'];
@@ -62,7 +56,7 @@
     }
     $('cq-feet-live').textContent=lines.join(' · ')||'Enter your measurements to see them in feet and inches.';
   }
-  form.addEventListener('input',()=>{invalidate();fields();updateDimensions();});
+  form.addEventListener('input',e=>{const notes=e.target.id==='cq-notes', wasOpen=$('cq-review-details').open;if(!notes)invalidate();fields();if(notes)$('cq-review-details').open=wasOpen;updateDimensions();});
   $('cq-kind').addEventListener('change',()=>{fields();updateDimensions();});
   fields();updateDimensions();
   $('cq-file').addEventListener('change',async()=>{
@@ -107,31 +101,12 @@
     e.preventDefault();if(busy)return;invalidate();updateDimensions();
     if(!templates[field('cq-kind')]||field('cq-complexity')!=='simple'||field('cq-finish')==='custom'){status('cq-status','Request design review for this design or finish.');return;}
     if(!form.reportValidity())return;
-    const payload={...basePayload(),finish:field('cq-finish'),template_confirmed:true,bend_sheets:num('cq-use-bend')};
+    const payload={...basePayload(),finish:field('cq-finish'),template_confirmed:true};
     const revision=estimateRevision;
     busy=true;$('cq-auto-submit').disabled=true;status('cq-status','Calculating your estimated price…');
     try{const out=await post('/api/custom-design/template-estimate',payload);if(revision!==estimateRevision)return;renderResult(out,payload);}
     catch(e){if(revision===estimateRevision){status('cq-status',e.message);$('cq-review-details').open=true;}}
     finally{busy=false;$('cq-auto-submit').disabled=false;}
-  });
-  fetch('/api/custom-design/materials').then(r=>r.json()).then(d=>{
-    detailedRates=d.usage_rates||[];
-    for(const rate of detailedRates){
-      if(rate.id==='bend'){const input=$('cq-use-bend');input.dataset.unitCents=rate.unit_cents; $('cq-bend-help').textContent='Budget rate: '+money(rate.unit_cents)+' per sheet. Enter the whole-order sheet count for curved skins or edges, or 0 if not needed. Confirm bending direction and cutting layout.';continue;}
-      const label=document.createElement('label'),input=document.createElement('input');
-      label.textContent=rate.name+' — '+rate.usage_unit;
-      input.id='cq-use-'+rate.id;input.type='number';input.min=0;input.step=rate.whole_units?'1':'any';input.value='0';label.append(input);$('cq-material-fields').append(label);
-    }
-  }).catch(()=>{$('cq-detailed-submit').disabled=true;});
-  $('cq-detailed-submit').addEventListener('click',async()=>{
-    if(busy)return;invalidate();
-    if(!$('cq-use-bend').reportValidity())return;
-    if(!$('cq-plan-confirm').checked){status('cq-status','Confirm your material quantities and labour first.');return;}
-    const data={...basePayload(),finish:field('cq-finish'),plan_confirmed:true,reference_photo_attached:!!$('cq-file').files.length,photo_reference_only:true,usage:Object.fromEntries(detailedRates.map(r=>[r.id,num('cq-use-'+r.id)])),paintable_sqft:num('cq-painted'),labor_hours:num('cq-hours')};
-    const revision=estimateRevision;busy=true;$('cq-detailed-submit').disabled=true;
-    try{const out=await post('/api/custom-design/estimate',data);if(revision===estimateRevision)renderResult(out,data);}
-    catch(e){if(revision===estimateRevision)status('cq-status',e.message);}
-    finally{busy=false;$('cq-detailed-submit').disabled=false;}
   });
   $('cq-download').addEventListener('click',()=>{
     if(!pdfData)return;const bytes=Uint8Array.from(atob(pdfData),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'})),a=document.createElement('a');a.href=url;a.download=estimateRef+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
