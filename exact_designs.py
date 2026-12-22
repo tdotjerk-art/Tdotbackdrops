@@ -73,7 +73,7 @@ def lookup(c,execute,reference):
 def owner_list(c,execute,offset=0):
     if not 0<=offset<=1000000:raise ValueError('Invalid page.')
     rows=execute(c,'SELECT reference,created_at,email,project,CASE WHEN image_b64 IS NULL THEN 0 ELSE 1 END,quote_cents,quote_notes FROM exact_design_requests ORDER BY created_at DESC,reference DESC LIMIT 30 OFFSET ?',(offset,)).fetchall()
-    return {'records':[{'reference':r[0],'created_at':r[1],'email':r[2],'project':json.loads(r[3]),'has_photo':bool(r[4]),'quote_cents':r[5],'quote_notes':r[6]} for r in rows]}
+    return {'records':[{'reference':r[0],'created_at':r[1],'email':r[2],'project':json.loads(r[3]),'has_photo':bool(r[4]),'quote_cents':r[5],'quote_notes':r[6],'photo_estimate':photo_estimate.get(c,execute,r[0])} for r in rows]}
 def owner_photo(c,execute,reference):
     r=execute(c,'SELECT image_b64 FROM exact_design_requests WHERE reference=?',(ref(reference),)).fetchone()
     return base64.b64decode(r[0]) if r and r[0] else None
