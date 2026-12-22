@@ -24,6 +24,10 @@
     $('cq-opening-label').hidden=kind!=='open_arch';$('cq-opening').required=kind==='open_arch'&&automatic;
     $('cq-custom-colour-label').hidden=!customFinish;
     $('cq-auto-panel').hidden=!automatic;
+    const bendVisible=!!kind&&!['learning_tower','other'].includes(kind)&&!customFinish;
+    $('cq-bend-label').hidden=!bendVisible;
+    $('cq-use-bend').disabled=!bendVisible;
+    $('cq-use-bend').required=bendVisible&&kind==='layered_arch';
     $('cq-detailed-panel').hidden=!(kind&& !['learning_tower','other'].includes(kind)&& !automatic && !customFinish);
     $('cq-template-description').textContent=templates[kind]||'';
     $('cq-auto-submit').disabled=busy||!automatic;
@@ -103,7 +107,7 @@
     e.preventDefault();if(busy)return;invalidate();updateDimensions();
     if(!templates[field('cq-kind')]||field('cq-complexity')!=='simple'||field('cq-finish')==='custom'){status('cq-status','Request design review for this design or finish.');return;}
     if(!form.reportValidity())return;
-    const payload={...basePayload(),finish:field('cq-finish'),template_confirmed:true};
+    const payload={...basePayload(),finish:field('cq-finish'),template_confirmed:true,bend_sheets:num('cq-use-bend')};
     const revision=estimateRevision;
     busy=true;$('cq-auto-submit').disabled=true;status('cq-status','Calculating your estimated price…');
     try{const out=await post('/api/custom-design/template-estimate',payload);if(revision!==estimateRevision)return;renderResult(out,payload);}
@@ -113,6 +117,7 @@
   fetch('/api/custom-design/materials').then(r=>r.json()).then(d=>{
     detailedRates=d.usage_rates||[];
     for(const rate of detailedRates){
+      if(rate.id==='bend'){const input=$('cq-use-bend');input.dataset.unitCents=rate.unit_cents; $('cq-bend-help').textContent='Budget rate: '+money(rate.unit_cents)+' per sheet. Enter the whole-order sheet count for curved skins or edges, or 0 if not needed. Confirm bending direction and cutting layout.';continue;}
       const label=document.createElement('label'),input=document.createElement('input');
       label.textContent=rate.name+' — '+rate.usage_unit;
       input.id='cq-use-'+rate.id;input.type='number';input.min=0;input.step=rate.whole_units?'1':'any';input.value='0';label.append(input);$('cq-material-fields').append(label);
@@ -120,6 +125,7 @@
   }).catch(()=>{$('cq-detailed-submit').disabled=true;});
   $('cq-detailed-submit').addEventListener('click',async()=>{
     if(busy)return;invalidate();
+    if(!$('cq-use-bend').reportValidity())return;
     if(!$('cq-plan-confirm').checked){status('cq-status','Confirm your material quantities and labour first.');return;}
     const data={...basePayload(),finish:field('cq-finish'),plan_confirmed:true,reference_photo_attached:!!$('cq-file').files.length,photo_reference_only:true,usage:Object.fromEntries(detailedRates.map(r=>[r.id,num('cq-use-'+r.id)])),paintable_sqft:num('cq-painted'),labor_hours:num('cq-hours')};
     const revision=estimateRevision;busy=true;$('cq-detailed-submit').disabled=true;
