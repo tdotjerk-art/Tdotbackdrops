@@ -15,6 +15,17 @@ class AutoTemplateTests(unittest.TestCase):
         self.assertEqual(r['cut_list'],[{'name':'Rectangular panel','width':48.,'height':72.,'quantity':1}])
         self.assertFalse(any('bending plywood' in x['name'] for x in r['rows']))
         self.assertTrue(r['estimate_only'])
+    def test_explicit_flexible_plywood_allowance(self):
+        base=d.estimate(sample())
+        r=d.estimate(sample(bend_sheets=2))
+        bend=next(x for x in r['rows'] if 'bending plywood' in x['name'])
+        self.assertEqual(bend['quantity'],2)
+        self.assertEqual(bend['total_cents'],14998)
+        self.assertEqual(r['material_cents'],base['material_cents']+14998)
+        self.assertEqual(r['cut_list'],base['cut_list'])
+        self.assertIn('exclude custom curved work',r['review_notice'])
+        for invalid in (-1,1.5,True,601):
+            with self.assertRaises(ValueError):d.estimate(sample(bend_sheets=invalid))
     def test_nest_rotated_and_kerf(self):
         self.assertEqual(d.sheets([(D(20),D(40))]*4),1)
         self.assertEqual(d.sheets([(D(24),D(96))]*2),2)

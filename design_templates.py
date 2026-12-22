@@ -140,6 +140,13 @@ def estimate(data,rates=None):
     # Charge whole sheets required by a feasible cutting layout, not estimated area alone.
     # Unsuitable offcuts are not assumed reusable. Owner can use the detailed calculator for existing stock.
     usage={material:count}
+    # Optional separately confirmed flexible plywood stock; never infer a curved skin from a flat template.
+    bend_sheets=data.get('bend_sheets',0)
+    if type(bend_sheets) is not int or not 0<=bend_sheets<=600:
+        raise ValueError('Enter a whole-order flexible plywood sheet count from 0 to 600.')
+    if bend_sheets:
+        usage['bend']=bend_sheets
+        description+=' Includes '+str(bend_sheets)+' separately specified 4 × 8 ft flexible plywood sheets as a material allowance; curved cutting, fastening, finishing and additional labour require confirmation.'
     # Count estimated fastening consumables only for joined templates.
     seam_length=sum(seams,D(0))
     if joint or seams:
@@ -183,4 +190,6 @@ def estimate(data,rates=None):
         'Estimated labour uses 1 hr setup/handling per unit, 0.4 hr per cut part, 0.3 hr extra per arch and 35 sq ft/hr for painting, rounded up to 15 minutes. '
         'Oversized blanks are divided to fit standard sheets, with provisional seam backing, screws, glue and added joining labour (15 min per backing cut plus 30 min per 8 ft of seam). Seam allowances are not a structural design; supports and join details must be verified. Joined designs include provisional screw/glue consumption; finish is two white coats on both faces using manufacturer low-end coverage. '
         'Supplier verification status is shown per material; unverified or stale prices are saved budget rates. Confirm construction, support, quantities, finishing, supplier prices and shop time before issuing a final selling price.')
+    if bend_sheets:
+        result['review_notice']+=' Flexible plywood is priced as separately specified whole sheets; the standard cut list and labour/paint quantities exclude custom curved work.'
     return result
