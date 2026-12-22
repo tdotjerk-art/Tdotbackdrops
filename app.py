@@ -30,7 +30,7 @@ PRODUCTS=json.loads((BASE/'catalogue.json').read_text())
 BY_ID={p['id']:p for p in PRODUCTS}
 SELLABLE={pid:p for pid,p in BY_ID.items() if not pid.startswith("TB-")}
 TRIO_IDS=('BP02-S','BP02-M','BP02-L')
-TRIO_SALE=84999
+TRIO_SALE=59999
 FLUTED_IDS=('FP-S','FP-M','FP-L')
 PACKAGE_RATES=((TRIO_IDS,TRIO_SALE,None),(FLUTED_IDS,74999,15000))
 def trio_discount(mode, quantities, prices):
