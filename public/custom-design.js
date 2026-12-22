@@ -15,17 +15,17 @@
     bar:'Three-sided decorative shell and top, open back. No shelves, doors, framing or service equipment.',
     cubby:'Single row of open-back storage compartments, fixed vertical dividers. No backing, shelves, hooks or wall anchors. Not for child-use.'};
   function basePayload(){return {kind:field('cq-kind'),width:num('cq-width'),height:num('cq-height'),depth:num('cq-depth'),sections:num('cq-sections'),quantity:num('cq-qty'),opening_width:num('cq-opening'),complexity:field('cq-complexity')};}
-  let busy=false;
+  let busy=false, photoReady=false, sending=false;
   function fields(){
     const kind=field('cq-kind'), depth=['layered_arch','plinth','bar','cubby','learning_tower','other'].includes(kind);
     const customFinish=field('cq-finish')==='custom';
-    const automatic=!!templates[kind]&&field('cq-complexity')==='simple'&&!customFinish;
+    const automatic=!$('cq-file').files.length&&!!templates[kind]&&field('cq-complexity')==='simple'&&!customFinish;
     $('cq-opening-label').hidden=kind!=='open_arch';$('cq-opening').required=kind==='open_arch'&&automatic;
     $('cq-custom-colour-label').hidden=!customFinish;
     $('cq-auto-panel').hidden=!automatic;
     $('cq-template-description').textContent=templates[kind]||'';
     $('cq-auto-submit').disabled=busy||!automatic;
-    $('cq-review-details').open=!!kind&&!automatic;
+    $('cq-review-details').open=(!!kind||!!$('cq-file').files.length)&&!automatic;
     $('cq-depth-label').hidden=!depth; $('cq-depth').required=depth&&automatic;
     $('cq-sections-label').hidden=kind!=='cubby'; $('cq-sections').required=kind==='cubby'&&automatic;
     ['cq-width','cq-height','cq-qty'].forEach(id=>$(id).required=automatic);
@@ -36,7 +36,7 @@
       ...(kind==='cubby'?['Compartments: '+field('cq-sections')]:[]),
       'Finish: '+(customFinish?field('cq-custom-colour'):$('cq-finish').selectedOptions[0].text),
       'Quantity: '+field('cq-qty'),'Notes: '+(field('cq-notes')||'None'),'Please attach your reference photo if available.'];
-    $('cq-review').href='mailto:tdotbackdrops@gmail.com?subject='+encodeURIComponent('Custom design review')+'&body='+encodeURIComponent(details.join('\n'));
+    $('cq-review').disabled=sending||!!$('cq-file').files.length&&!photoReady;
   }
   const dimensionIds=['cq-width','cq-height','cq-depth','cq-opening'];
   function feetText(inches){
@@ -56,22 +56,22 @@
     }
     $('cq-feet-live').textContent=lines.join(' · ')||'Enter your measurements to see them in feet and inches.';
   }
-  form.addEventListener('input',e=>{const notes=e.target.id==='cq-notes', wasOpen=$('cq-review-details').open;if(!notes)invalidate();fields();if(notes)$('cq-review-details').open=wasOpen;updateDimensions();});
+  form.addEventListener('input',e=>{const reviewFields=['cq-notes','cq-contact','cq-consent'].includes(e.target.id), wasOpen=$('cq-review-details').open;if(!reviewFields)invalidate();fields();if(reviewFields)$('cq-review-details').open=wasOpen;updateDimensions();});
   $('cq-kind').addEventListener('change',()=>{fields();updateDimensions();});
   fields();updateDimensions();
   $('cq-file').addEventListener('change',async()=>{
-    const id=++generation; invalidate();fields();updateDimensions();
+    const id=++generation; photoReady=false;invalidate();fields();updateDimensions();
     $('cq-preview').hidden=true; 
-    const file=$('cq-file').files[0];if(!file)return;
+    const file=$('cq-file').files[0];if(!file){status('cq-photo-status','Select an optional reference photo.');return;}
     if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>15*1024*1024){status('cq-photo-status','Choose a JPEG, PNG or WebP under 15 MB.');return;}
     try{
       const bitmap=await createImageBitmap(file);
       if(id!==generation){bitmap.close();return;}
-      const canvas=$('cq-preview');const scale=Math.min(1,1024/Math.max(bitmap.width,bitmap.height));
+      const canvas=$('cq-preview');const scale=Math.min(1,1600/Math.max(bitmap.width,bitmap.height));
       canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
       const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
-      canvas.hidden=false;
-      status('cq-photo-status','Photo selected as a local reference. Choose the matching design type. The photo is not analyzed or uploaded.');
+      canvas.hidden=false;photoReady=true;fields();
+      status('cq-photo-status','Photo ready. Submit the exact design for a quote.');
     }catch{status('cq-photo-status','Unable to preview that photo. Try JPEG or PNG.');}
   });
   async function post(url,data){
@@ -99,7 +99,7 @@
   }
   form.addEventListener('submit',async e=>{
     e.preventDefault();if(busy)return;invalidate();updateDimensions();
-    if(!templates[field('cq-kind')]||field('cq-complexity')!=='simple'||field('cq-finish')==='custom'){status('cq-status','Request design review for this design or finish.');return;}
+    if($('cq-file').files.length||!templates[field('cq-kind')]||field('cq-complexity')!=='simple'||field('cq-finish')==='custom'){status('cq-status','Request design review for this design or finish.');return;}
     if(!form.reportValidity())return;
     const payload={...basePayload(),finish:field('cq-finish'),template_confirmed:true};
     const revision=estimateRevision;
@@ -111,7 +111,32 @@
   $('cq-download').addEventListener('click',()=>{
     if(!pdfData)return;const bytes=Uint8Array.from(atob(pdfData),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'})),a=document.createElement('a');a.href=url;a.download=estimateRef+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   });
-  $('cq-review').addEventListener('click',()=>historyEvent('review_email_opened'));
+  $('cq-review').addEventListener('click',async()=>{
+    if(sending)return;
+    if(!$('cq-contact').value||!$('cq-contact').reportValidity()){status('cq-request-status','Enter your contact email.');return;}
+    if(!$('cq-consent').checked){status('cq-request-status','Please confirm permission to save your design.');return;}
+    if(!['cq-width','cq-height','cq-depth','cq-opening','cq-qty'].every(id=>$(id).disabled||$(id).closest('label')?.hidden||$(id).reportValidity()))return;
+    if($('cq-file').files.length&&!photoReady){status('cq-request-status','Choose a valid reference photo.');return;}
+    let image='';
+    if(photoReady){
+      image=$('cq-preview').toDataURL('image/jpeg',0.88).split(',')[1]||'';
+      if(image.length>1300000)image=$('cq-preview').toDataURL('image/jpeg',0.68).split(',')[1]||'';
+      if(!image||image.length>1400000){status('cq-request-status','Choose a smaller photo.');return;}
+    }
+    const data={...basePayload(),kind:field('cq-kind')||'other',finish:field('cq-finish')==='custom'?field('cq-custom-colour'):field('cq-finish'),notes:field('cq-notes'),email:field('cq-contact'),consent:true,image};
+    for(const [key,id] of [['depth','cq-depth-label'],['opening_width','cq-opening-label'],['sections','cq-sections-label']])if($(id).hidden)delete data[key];
+    sending=true;$('cq-review').disabled=true;status('cq-request-status','Submitting your exact design…');
+    try{const result=await post('/api/custom-design/submit',data);$('cq-track-reference').value=result.reference;$('cq-track-panel').open=true;status('cq-request-status','Design received: '+result.reference+'. Save this private reference to check your quote. No payment has been taken.');status('cq-track-result','Awaiting review of your submitted design.');}
+    catch(e){status('cq-request-status',e.message);}
+    finally{sending=false;fields();}
+  });
+  $('cq-track-button').addEventListener('click',async()=>{
+    const reference=field('cq-track-reference').trim().toUpperCase();if(!reference){status('cq-track-result','Enter your private design reference.');return;}
+    $('cq-track-button').disabled=true;
+    try{const out=await post('/api/custom-design/status',{reference});status('cq-track-result',out.status==='quoted'?'Quote for '+out.reference+': '+money(out.quote_cents)+' before HST; HST '+money(out.hst_cents)+'; total '+money(out.quote_cents+out.hst_cents)+'. '+(out.quote_notes||''):'Your exact design is awaiting review.');}
+    catch(e){status('cq-track-result',e.message);}
+    finally{$('cq-track-button').disabled=false;}
+  });
   $('cq-email').addEventListener('click',()=>historyEvent('estimate_email_opened'));
   $('cq-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(estimateText);historyEvent('copied');status('cq-status','Estimate copied.');}catch{status('cq-status','Copy unavailable; use Email for final quote instead.');}});
 })();
