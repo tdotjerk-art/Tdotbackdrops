@@ -1,10 +1,11 @@
-"""Private exact-design quote requests. No photo-based price guessing."""
+"""Private exact-design requests and separate provisional photo estimates."""
 import base64
 import binascii
 import json
 import math
 import re
 import secrets
+import photo_estimate
 import time
 from io import BytesIO
 from PIL import Image, ImageOps
@@ -13,6 +14,7 @@ REF=re.compile(r'DQ-[A-F0-9]{32}')
 KINDS={'arch','open_arch','panel','plinth','bar','cubby','layered_arch','learning_tower','other'}
 def init(c,execute):
     execute(c,"CREATE TABLE IF NOT EXISTS exact_design_requests (reference TEXT PRIMARY KEY, created_at BIGINT NOT NULL, email TEXT NOT NULL, project TEXT NOT NULL, image_b64 TEXT, quote_cents INTEGER, quote_notes TEXT, quoted_at BIGINT)")
+    photo_estimate.init(c,execute)
 def ref(value):
     if not isinstance(value,str) or not REF.fullmatch(value):raise ValueError('Invalid design reference.')
     return value
@@ -50,6 +52,7 @@ def submit(c,execute,data):
     q=data.get('quantity')
     if type(q) is not int or not 1<=q<=10:raise ValueError('Choose 1 to 10 items.')
     project['quantity']=q
+    if data.get('ai_consent') is True:project['ai_consent']=True
     if kind=='cubby':
         n=data.get('sections')
         if type(n) is not int or not 2<=n<=10:raise ValueError('Choose 2 to 10 compartments.')
@@ -63,7 +66,10 @@ def lookup(c,execute,reference):
     row=execute(c,'SELECT reference,quote_cents,quote_notes,quoted_at FROM exact_design_requests WHERE reference=?',(ref(reference),)).fetchone()
     if not row:return None
     amount=row[1]
-    return {'reference':row[0],'status':'quoted' if amount is not None else 'pending','quote_cents':amount,'hst_cents':(amount*13+50)//100 if amount is not None else None,'quote_notes':row[2],'quoted_at':row[3]}
+    result={'reference':row[0],'status':'quoted' if amount is not None else 'pending','quote_cents':amount,'hst_cents':(amount*13+50)//100 if amount is not None else None,'quote_notes':row[2],'quoted_at':row[3]}
+    estimate=photo_estimate.get(c,execute,reference)
+    if estimate and amount is None:result.update(status='estimated',estimate=estimate)
+    return result
 def owner_list(c,execute,offset=0):
     if not 0<=offset<=1000000:raise ValueError('Invalid page.')
     rows=execute(c,'SELECT reference,created_at,email,project,CASE WHEN image_b64 IS NULL THEN 0 ELSE 1 END,quote_cents,quote_notes FROM exact_design_requests ORDER BY created_at DESC,reference DESC LIMIT 30 OFFSET ?',(offset,)).fetchall()
