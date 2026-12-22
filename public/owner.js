@@ -178,12 +178,15 @@ async function loadExactDesigns(g,offset=0){
  if(!result.records.length)exactRecords.append(node('p','No design requests on this page.'));
  for(const r of result.records){
   const card=node('article');card.className='product';const p=r.project;
-  card.append(node('h3',r.reference+(r.quote_cents===null?' · Awaiting quote':' · Quoted')),node('p',r.email),node('p',new Date(r.created_at*1000).toLocaleString('en-CA',{timeZone:'America/Toronto'})),node('p',[p.kind.replaceAll('_',' '),[p.width,p.height,p.depth].filter(Boolean).join(' × ')+' in','Quantity: '+p.quantity,'Finish: '+p.finish].join(' · ')));
+  card.append(node('h3',r.reference+(r.quote_cents===null?(r.photo_estimate?' · Instant estimate':' · Awaiting quote'):' · Quoted')),node('p',r.email),node('p',new Date(r.created_at*1000).toLocaleString('en-CA',{timeZone:'America/Toronto'})),node('p',[p.kind.replaceAll('_',' '),[p.width,p.height,p.depth].filter(Boolean).join(' × ')+' in','Quantity: '+p.quantity,'Finish: '+p.finish].join(' · ')));
   if(p.notes)card.append(node('p',p.notes));
+  if(r.photo_estimate){const e=r.photo_estimate;card.append(node('p','Instant estimate: $'+(e.grand_total_cents/100).toFixed(2)+' CAD including HST'),node('p',e.description),node('p','Materials $'+(e.material_cents/100).toFixed(2)+' · Labour $'+(e.labor_cents/100).toFixed(2)));}
   if(r.has_photo){
    const b=node('button','View submitted reference photo');b.type='button';const cv=node('canvas');cv.hidden=true;cv.style.maxWidth='100%';cv.style.height='auto';cv.setAttribute('aria-label','Original submitted design');
    b.onclick=async()=>{b.disabled=true;try{const res=await fetch('/api/owner/design-photo?reference='+encodeURIComponent(r.reference),{headers:{Authorization:'Bearer '+token}});if(!res.ok)throw Error('Photo unavailable');const bitmap=await createImageBitmap(await res.blob());if(g!==generation){bitmap.close();return}cv.width=bitmap.width;cv.height=bitmap.height;cv.getContext('2d').drawImage(bitmap,0,0);bitmap.close();cv.hidden=false;}catch(e){el('message').textContent=e.message}finally{b.disabled=false}};
-   card.append(b,cv);
+   const download=node('button','Download saved photo');download.type='button';
+   download.onclick=async()=>{download.disabled=true;try{const res=await fetch('/api/owner/design-photo?reference='+encodeURIComponent(r.reference),{headers:{Authorization:'Bearer '+token}});if(!res.ok)throw Error('Photo unavailable');const blob=await res.blob();if(g!==generation)return;const url=URL.createObjectURL(blob),a=node('a');a.href=url;a.download=r.reference+'.jpg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){el('message').textContent=e.message}finally{download.disabled=false}};
+   card.append(b,download,cv);
   }
   const form=node('form'),price=node('input'),notes=node('textarea'),l=node('label','Quote amount before HST (CAD)'),nl=node('label','Quote details and conditions'),confirmLabel=node('label','I reviewed this exact design and its construction.'),confirmed=node('input'),submit=node('button','Publish quote for this reference'),feedback=node('p');
   price.type='number';price.min='.01';price.max='1000000';price.step='.01';price.required=true;if(r.quote_cents!==null)price.value=(r.quote_cents/100).toFixed(2);
