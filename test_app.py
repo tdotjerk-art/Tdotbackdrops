@@ -546,12 +546,38 @@ class LayeredRainbowListingTests(unittest.TestCase):
     def test_featured_rainbow_photo_and_listing(self):
         import app
         from PIL import Image
-        with Image.open(app.BASE/'public'/'layered-rainbow-arch.webp') as im:
+        with Image.open(app.BASE/'public'/'styled'/'rainbow.webp') as im:
             self.assertEqual(im.format,'WEBP')
             im.load()
         html=(app.BASE/'public'/'index.html').read_text()
         self.assertIn('id="layered-rainbow-arch"',html)
-        self.assertIn('src="/layered-rainbow-arch.webp"',html)
+        self.assertIn('src="/styled/rainbow.webp?v=styled-only-20261224"',html)
+    def test_public_gallery_uses_only_styled_images(self):
+        import app
+        html=(app.BASE/'public'/'index.html').read_text()
+        js=(app.BASE/'public'/'app.js').read_text()
+        self.assertNotIn('href="/gallery/',html)
+        self.assertNotIn('src="/gallery/',html)
+        self.assertNotIn('View original',html)
+        self.assertNotIn('View original design reference',js)
+        self.assertEqual(html.count('data-gallery-key='),7)
+        for name in ('collection','classic','fluted','cart','champagne','bar','welcome'):
+            self.assertIn('/styled/'+name+'.webp',html)
+            self.assertTrue((app.BASE/'public'/'styled'/(name+'.webp')).is_file())
+    def test_old_direct_image_links_only_serve_updated_images(self):
+        import app
+        from unittest.mock import Mock
+        for path,name in (
+            ('/gallery/F334A20F-2295-4FF4-A187-2B0DEFEC93FD.png','collection'),
+            ('/gallery/33CD7158-0B0F-4C1C-B7DE-E708CF328CC2.png?preview=1','classic'),
+            ('/layered-rainbow-arch.webp','rainbow'),
+        ):
+            handler=Mock(path=path)
+            app.Handler.do_GET(handler)
+            handler.send.assert_called_once_with(200,(app.BASE/'public'/'styled'/(name+'.webp')).read_bytes(),'image/webp')
+        handler=Mock(path='/gallery/A0C41DDD-DD62-40BE-8C36-B8FB0F304638.png')
+        app.Handler.do_GET(handler)
+        self.assertEqual(handler.send.call_args.args[0],404)
 
 class StripeSandboxTests(unittest.TestCase):
     def test_amount_and_mode(self):

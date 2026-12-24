@@ -17,9 +17,6 @@ import sys
 import visitor_analytics
 from http.cookies import SimpleCookie
 from threading import BoundedSemaphore
-from io import BytesIO
-from functools import lru_cache
-from PIL import Image, ImageOps
 from pathlib import Path
 from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -505,15 +502,6 @@ def storefront_card_available():
 def accounts_enabled(): return os.environ.get('CUSTOMER_ACCOUNTS_ENABLED') in ('1','pilot') and accounts.email_configured()
 def pilot_email_allowed(email):
     return os.environ.get('CUSTOMER_ACCOUNTS_ENABLED')!='pilot' or accounts.normalize_email(email) in {accounts.normalize_email(os.environ['BREVO_SENDER_EMAIL']),os.environ.get('PILOT_CUSTOMER_EMAIL','').strip().lower()}
-@lru_cache(maxsize=16)
-def gallery_preview(filename):
-    with Image.open(BASE/filename) as image:
-        image = ImageOps.exif_transpose(image)
-        image.thumbnail((960, 960), Image.Resampling.LANCZOS)
-        output = BytesIO()
-        image.convert('RGB').save(output, 'WEBP', quality=82, method=3)
-        return output.getvalue()
-
 def public_index_origin():
     origin=os.environ.get('PUBLIC_ORIGIN','https://tdotbackdrops-test-f87y.onrender.com').rstrip('/')
     if not re.fullmatch(r'https://[A-Za-z0-9.-]+',origin):return 'https://tdotbackdrops-test-f87y.onrender.com'
@@ -850,18 +838,23 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as c: execute(c,'SELECT 1').fetchone()
                 return self.send(200,{'ok':True,'database':True,'payments_enabled':False})
             except Exception: return self.send(503,{'ok':False})
-        gallery = ["F334A20F-2295-4FF4-A187-2B0DEFEC93FD.png","33CD7158-0B0F-4C1C-B7DE-E708CF328CC2.png","C2E18B5B-4065-484F-A1C8-44947DD00364.png","C94CD805-E765-46D7-9CFF-A86E89584CC1.png","528D8990-FAEF-483C-ACE4-82E18A08D4B8.png","85DC525A-45C7-45DE-A253-A066D2C526DF.png","109D5548-9C16-4623-9228-8D6282545E4E.png","A0C41DDD-DD62-40BE-8C36-B8FB0F304638.png"]
+        # Old public image URLs no longer serve original photos; resolve supported legacy links to the current styled version.
+        legacy_gallery={
+            'F334A20F-2295-4FF4-A187-2B0DEFEC93FD.png':'collection',
+            '33CD7158-0B0F-4C1C-B7DE-E708CF328CC2.png':'classic',
+            'C2E18B5B-4065-484F-A1C8-44947DD00364.png':'fluted',
+            'C94CD805-E765-46D7-9CFF-A86E89584CC1.png':'cart',
+            '528D8990-FAEF-483C-ACE4-82E18A08D4B8.png':'champagne',
+            '85DC525A-45C7-45DE-A253-A066D2C526DF.png':'bar',
+            '109D5548-9C16-4623-9228-8D6282545E4E.png':'welcome',
+        }
         if path.startswith('/gallery/'):
-            filename=path.removeprefix('/gallery/')
-            if filename not in gallery: return self.send(404,{'error':'Not found'})
-            try:
-                if urlsplit(self.path).query == 'preview=1':
-                    return self.send(200,gallery_preview(filename),'image/webp',cache='public, max-age=86400')
-                return self.send(200,(BASE/filename).read_bytes(),'image/png',cache='public, max-age=86400')
-            except (OSError, ValueError) as exc:
-                print(f'Gallery image error: {filename}: {type(exc).__name__}', flush=True)
-                return self.send(404,{'error':'Image unavailable'})
-        if path in ('/layered-rainbow-arch.webp','/royal-wave-triple-arch.webp'):
+            styled=legacy_gallery.get(path.removeprefix('/gallery/'))
+            if not styled:return self.send(404,{'error':'Image retired or not found'})
+            return self.send(200,(BASE/'public'/'styled'/(styled+'.webp')).read_bytes(),'image/webp')
+        if path=='/layered-rainbow-arch.webp':
+            return self.send(200,(BASE/'public'/'styled'/'rainbow.webp').read_bytes(),'image/webp')
+        if path=='/royal-wave-triple-arch.webp':
             return self.send(200,(BASE/'public'/path[1:]).read_bytes(),'image/webp',cache='public, max-age=86400')
         if path in { '/styled/'+name+'.webp' for name in ('rectangle','classic','rainbow','square','fluted','bar','champagne','cart','welcome','collection','decoration-photos-v1') }:
             return self.send(200,(BASE/'public'/path[1:]).read_bytes(),'image/webp',cache='public, max-age=86400')
