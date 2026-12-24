@@ -793,7 +793,10 @@ class PhotoEstimateTests(unittest.TestCase):
         self.result['usage'].update(ply_half=2,bend=1,paint=500,short_screws=8)
     def test_bending_ply_and_labour(self):
         e=price(self.result,self.p,self.rates)
-        self.assertEqual(e['labor_cents'],25000)
+        self.assertEqual(e['labor_cents'],35000)
+        self.assertEqual(e['labor_hours'],7)
+        self.assertEqual(e['base_labor_hours'],5)
+        self.assertEqual(e['allowance_hours'],2)
         self.assertTrue(any(r['total_cents']==7499 and 'bending plywood' in r['name'] for r in e['rows']))
         self.assertEqual(e['grand_total_cents'],e['selling_cents']+e['hst_cents'])
     def test_missing_bend_rejected(self):

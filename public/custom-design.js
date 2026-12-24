@@ -137,7 +137,7 @@
     if(out.status==='estimated'&&out.estimate){
       const e=out.estimate;
       const heading=document.createElement('strong');heading.textContent='Estimated total: '+money(e.grand_total_cents)+' CAD (including HST)';node.append(heading);
-      const lines=[e.description,'Materials: '+money(e.material_cents),'Fabrication and finishing: '+money(e.labor_cents),'Before HST: '+money(e.selling_cents),'HST: '+money(e.hst_cents),...e.rows.filter(r=>r.name.includes('bending plywood')).map(r=>'Flexible plywood included: '+money(r.total_cents)),'Photo-based estimate only. Final price, dimensions, safety, delivery and availability require confirmation. No payment taken.'];
+      const lines=[e.description,'Materials: '+money(e.material_cents),'Fabrication and finishing'+(typeof e.base_labor_hours==='number'?' ('+e.base_labor_hours+' + '+e.allowance_hours+' hours)':'')+': '+money(e.labor_cents),'Before HST: '+money(e.selling_cents),'HST: '+money(e.hst_cents),...e.rows.filter(r=>r.name.includes('bending plywood')).map(r=>'Flexible plywood included: '+money(r.total_cents)),'Photo-based estimate only. Final price, dimensions, safety, delivery and availability require confirmation. No payment taken.'];
       for(const line of lines){node.append(document.createElement('br'),document.createTextNode(line));}
     }else status('cq-track-result',out.status==='quoted'?'Quote for '+out.reference+': '+money(out.quote_cents)+' before HST; HST '+money(out.hst_cents)+'; total '+money(out.quote_cents+out.hst_cents)+'. '+(out.quote_notes||''):'Automatic pricing is unavailable for this submission. Your exact design is saved for review.');
   }
