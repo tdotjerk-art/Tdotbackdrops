@@ -335,7 +335,23 @@ function renderPackages(){
  const root=el('event-packages');if(!root)return;root.replaceChildren();
  for(const pack of packages){
  const units=pack.ids.map(id=>products.find(p=>p.id===id));if(units.some(p=>!p))continue;
- const card=node('article','','product');card.append(node('h3',pack.name),node('p',units.map(p=>p.name).join(' · ')),node('p',money(packagePrice(pack.ids,'sale'))+' purchase · '+money(packagePrice(pack.ids,'rental'))+'/day, standard white'));
+ const card=node('article','','product event-package-card');card.append(node('h3',pack.name));
+ const groups=new Map();
+ for(const p of units){const name=p.name.replace(/ — (Small|Medium|Large)$/,'');if(!groups.has(name))groups.set(name,[]);groups.get(name).push(p)}
+ const contents=node('ul','','package-contents');
+ for(const [name,items] of groups){
+  const item=node('li','','package-item');
+  const src=productImage(items[0]);if(src){const img=node('img','','package-image');img.src=src;img.alt='';img.loading='lazy';img.decoding='async';img.width=96;img.height=96;item.append(img)}
+  const details=node('div','','package-item-details');details.append(node('strong',(items.length>1?items.length+' × ':'')+name));
+  for(const p of items)details.append(node('span',p.size,'package-dimension'));
+  item.append(details);contents.append(item);
+ }
+ card.append(contents);
+ const rates=node('div','','package-prices');
+ for(const [label,mode] of [['Purchase','sale'],['Rent per day','rental']]){
+  const rate=node('div','','package-rate');rate.append(node('span',label),node('strong',money(packagePrice(pack.ids,mode))));rates.append(rate);
+ }
+ card.append(rates);
  const b=quoteButton(units.map(p=>p.id),'Add package to cart');card.append(b);root.append(card)
  }
 }
