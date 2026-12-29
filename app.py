@@ -15,6 +15,7 @@ import business_ops
 import storefront_extras
 import sys
 import visitor_analytics
+import rental_paperwork
 from http.cookies import SimpleCookie
 from threading import BoundedSemaphore
 from pathlib import Path
@@ -70,6 +71,7 @@ def init():
         execute(c,'CREATE TABLE IF NOT EXISTS test_quotes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL, event_date TEXT)')
         init_inventory(c)
         accounts.init_accounts(c,execute)
+        rental_paperwork.init(c,execute)
         quote_history.init(c,execute)
         exact_designs.init(c,execute)
         supplier_verify.init(c,execute)
@@ -507,7 +509,7 @@ def public_index_origin():
     if not re.fullmatch(r'https://[A-Za-z0-9.-]+',origin):return 'https://tdotbackdrops-test-f87y.onrender.com'
     return origin
 def private_index_path(path):
-    return path in ('/owner','/account','/health') or path.startswith('/api/')
+    return path in ('/owner','/account','/health','/rental-agreement','/rental-owner') or path.startswith('/api/')
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         self.request.settimeout(15)
@@ -592,6 +594,10 @@ class Handler(BaseHTTPRequestHandler):
         finally:AUTH_WORK.release()
     def do_GET(self):
         path=urlsplit(self.path).path
+        if path in ('/api/rental-paperwork','/api/owner/rental-paperwork'):return rental_paperwork.handle(self,sys.modules[__name__],path,False)
+        if path in ('/rental-agreement','/rental-owner','/rental-paperwork.js','/rental-paperwork.css'):
+            name,mime={'/rental-agreement':('rental-paperwork.html','text/html'),'/rental-owner':('rental-paperwork.html','text/html'),'/rental-paperwork.js':('rental-paperwork.js','application/javascript'),'/rental-paperwork.css':('rental-paperwork.css','text/css')}[path]
+            return self.send(200,(BASE/'public'/name).read_bytes(),mime+'; charset=utf-8')
         if path in ('/api/reviews','/api/plans','/api/owner/reviews','/api/owner/plans','/api/owner/plan-pdf','/api/customer/plans','/api/customer/plan-pdf','/api/customer/saved-cart'):
             owner=path.startswith('/api/owner/')
             if owner and not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
@@ -864,6 +870,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(404,{'error':'Not found'})
     def do_POST(self):
         path=urlsplit(self.path).path
+        if path in ('/api/rental-paperwork','/api/owner/rental-paperwork'):return rental_paperwork.handle(self,sys.modules[__name__],path,True)
         if path in ('/api/customer/review','/api/customer/saved-cart','/api/owner/moderate-review','/api/owner/add-plan','/api/owner/publish-plan','/api/owner/grant-plan'):
             owner=path.startswith('/api/owner/')
             if owner and not owner_authorized(self.headers.get('Authorization')):return self.send(403,{'error':'Owner access denied'})
