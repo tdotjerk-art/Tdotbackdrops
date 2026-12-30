@@ -101,6 +101,11 @@ def init():
         # Apply the owner's Royal Wave exception once; retain later dashboard changes.
         if execute(c,"INSERT INTO catalogue_migrations VALUES ('royal-wave-payment-pause-20261219') ON CONFLICT(id) DO NOTHING RETURNING id").fetchone():
             execute(c,'UPDATE made_to_order SET enabled=0 WHERE product_id=?',(instant_checkout.ROYAL_WAVE,))
+        # Apply the owner's confirmed physical count only on the production server,
+        # never on Render's LOCAL_TEST build or on subsequent restarts.
+        if DB_URL and not LOCAL and execute(c,"INSERT INTO catalogue_migrations VALUES ('owner-shared-inventory-20261230') ON CONFLICT(id) DO NOTHING RETURNING id").fetchone():
+            skipped=instant_checkout.enable_owner_shared_inventory(c,execute,SELLABLE,date.today().isoformat())
+            print('Owner shared inventory configured: '+str(len(SELLABLE)-len(skipped))+'; conflicts: '+(','.join(skipped) or 'none'),flush=True)
         # The initial build ran one isolated stock fixture against this DB before
         # the connection was corrected. It inserted one CS-S without an order.
         # Remove only this known fixture, before automatic checkout can be enabled.
@@ -782,10 +787,12 @@ class Handler(BaseHTTPRequestHandler):
                     priced=current_products(c)
                     stock=dict(execute(c,'SELECT product_id,quantity FROM rental_inventory').fetchall())
                     sale_stock=dict(execute(c,'SELECT product_id,quantity FROM sale_inventory').fetchall())
+                    combined_sale=instant_checkout.sale_options_stock(c,execute,date.today().isoformat())
+                    shared_ids={row[0] for row in execute(c,'SELECT product_id FROM shared_stock').fetchall()}
                     made_to_order=dict(execute(c,'SELECT product_id,enabled FROM made_to_order').fetchall())
                     bookings=execute(c,'SELECT reference,product_id,event_date,quantity FROM rental_allocations WHERE event_date>=? ORDER BY event_date LIMIT 200',(date.today().isoformat(),)).fetchall()
                     estimates=execute(c,"SELECT q.id,q.mode,q.total,q.event_date,COALESCE(f.method,'undecided'),f.postal_code FROM test_quotes q LEFT JOIN quote_fulfilment f ON q.id=f.reference ORDER BY q.created_at DESC LIMIT 50").fetchall()
-                return self.send(200,{'inventory':[{'id':p['id'],'name':p['name'],'quantity':stock.get(p['id']),'sale_quantity':sale_stock.get(p['id']),'made_to_order':bool(made_to_order.get(p['id'],0)),'sale':p['sale'],'rental':p['rental']} for p in priced],'allocations':bookings,'estimates':estimates})
+                return self.send(200,{'inventory':[{'id':p['id'],'name':p['name'],'quantity':stock.get(p['id']),'sale_quantity':sale_stock.get(p['id']),'shared_inventory':p['id'] in shared_ids,'shared_sale_ready':max(0,combined_sale.get(p['id'],0)-sale_stock.get(p['id'],0)),'made_to_order':bool(made_to_order.get(p['id'],0)),'sale':p['sale'],'rental':p['rental']} for p in priced],'allocations':bookings,'estimates':estimates})
             except Exception: return self.send(503,{'error':'Owner data unavailable'})
         if path=='/api/instant-pickup/status':
             sid=parse_qs(urlsplit(self.path).query).get('session',[''])[0]
@@ -805,7 +812,7 @@ class Handler(BaseHTTPRequestHandler):
             if not instant_checkout.enabled():return self.send(200,{'enabled':False})
             try:
                 with db() as c:
-                    stock=dict(execute(c,'SELECT product_id,quantity FROM sale_inventory WHERE quantity>0').fetchall())
+                    stock=instant_checkout.sale_options_stock(c,execute,date.today().isoformat())
                     made=[r[0] for r in execute(c,'SELECT product_id FROM made_to_order WHERE enabled=1').fetchall()]
                     paused=instant_checkout.paused_products(c,execute)
                 for pid in paused:
