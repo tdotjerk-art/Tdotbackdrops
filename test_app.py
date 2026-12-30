@@ -715,6 +715,14 @@ class InstantPickupTests(unittest.TestCase):
             self.assertEqual(app.available_inventory(c,'2099-01-01')['BP04'],0)
             self.assertEqual(app.available_inventory(c,'2099-01-02')['BP04'],1)
 
+    def test_owner_corrected_count_replaces_stale_unallocated_quantity(self):
+        app=self.app
+        with app.db() as c:
+            app.execute(c,'INSERT INTO rental_inventory VALUES (?,?)',('BP04',5))
+            self.assertEqual(self.instant.enable_owner_shared_inventory(c,app.execute,['BP04'],app.date.today().isoformat()),[])
+            self.assertEqual(app.available_inventory(c,'2099-01-02')['BP04'],1)
+            self.assertNotIn('BP04',self.instant.paused_products(c,app.execute))
+
     def test_owner_stock_count_does_not_override_existing_allocations(self):
         app=self.app
         with app.db() as c:
