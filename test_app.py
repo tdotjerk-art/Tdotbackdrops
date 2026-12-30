@@ -691,6 +691,38 @@ class InstantPickupTests(unittest.TestCase):
         with self.app.db() as c:
             self.assertNotIn('BP04', self.instant.paused_products(c,self.app.execute))
 
+    def test_owner_confirmed_shared_stock_sale_and_rental(self):
+        app=self.app
+        with app.db() as c:
+            self.assertEqual(self.instant.enable_owner_shared_inventory(c,app.execute,['BP04'],app.date.today().isoformat()),[])
+            self.assertNotIn('BP04',self.instant.paused_products(c,app.execute))
+            self.assertEqual(self.instant.sale_options_stock(c,app.execute,app.date.today().isoformat())['BP04'],1)
+        self.data['quotation']['items']=[{'id':'BP04','qty':1}]
+        self.data['expected_total']=282499
+        ref=self.reserve()
+        with app.db() as c:
+            self.assertEqual(app.available_inventory(c,'2099-01-01')['BP04'],0)
+            self.assertNotIn('BP04',self.instant.sale_options_stock(c,app.execute,app.date.today().isoformat()))
+            self.instant.release(c,app,ref)
+            self.assertEqual(app.available_inventory(c,'2099-01-01')['BP04'],1)
+            app.execute(c,'INSERT INTO rental_allocations VALUES (?,?,?,?)',('test-booking','BP04','2099-01-01',1))
+            self.assertNotIn('BP04',self.instant.sale_options_stock(c,app.execute,app.date.today().isoformat()))
+        self.data['request_key']='2e5eb415-919d-4f20-9776-ab2f1579b534'
+        with self.assertRaisesRegex(ValueError,'production time changed'):self.reserve()
+        self.data['expected_production_days']=[5,5]
+        self.assertTrue(self.reserve().startswith('ORD-'))
+        with app.db() as c:
+            self.assertEqual(app.available_inventory(c,'2099-01-01')['BP04'],0)
+            self.assertEqual(app.available_inventory(c,'2099-01-02')['BP04'],1)
+
+    def test_owner_stock_count_does_not_override_existing_allocations(self):
+        app=self.app
+        with app.db() as c:
+            app.execute(c,'INSERT INTO rental_inventory VALUES (?,?)',('BP04',2))
+            app.execute(c,'INSERT INTO rental_allocations VALUES (?,?,?,?)',('test-booking','BP04','2099-01-01',2))
+            self.assertEqual(self.instant.enable_owner_shared_inventory(c,app.execute,['BP04'],app.date.today().isoformat()),['BP04'])
+            self.assertEqual(app.available_inventory(c,'2099-01-02')['BP04'],2)
+
     def test_reserve_exact_total_and_idempotency(self):
         ref=self.reserve()
         self.assertEqual(self.reserve(),ref)
@@ -799,7 +831,7 @@ class InstantPickupTests(unittest.TestCase):
 class ProductionTimeTests(unittest.TestCase):
     def test_confirmed_made_to_order_timeline(self):
         from instant_checkout import production_business_days
-        for quantity, expected in [(1,(5,7)),(2,(5,7)),(3,(7,10)),(4,(7,10)),(5,(9,13)),(6,(9,13)),(10,(13,19)),(100,(103,154))]:
+        for quantity, expected in [(1,(5,5)),(2,(5,7)),(3,(7,10)),(4,(7,10)),(5,(9,13)),(6,(9,13)),(10,(13,19)),(100,(103,154))]:
             with self.subTest(quantity=quantity):
                 self.assertEqual(production_business_days(quantity),expected)
         for invalid in (0,-1,1.5,True):

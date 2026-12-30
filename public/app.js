@@ -474,7 +474,7 @@ function pickupTotal(){
   made+=toMake;subtotal+=(p.sale+colourExtra(colour,'sale'))*qty;
  }
  subtotal-=trioDiscount(mode,cart);const delivery=method==='delivery'?extendedFee.delivery_fee*(mode==='rental'?ext.rental_delivery_trips:1):0;const deposit=mode==='rental'?(ext.deposit_rule==='item'?10000*[...cart.values()].reduce((a,b)=>a+b,0):ext.deposit_rule==='half'?Math.max(10000,Math.ceil(subtotal/2)):10000):0;const tax=Math.floor(((subtotal+delivery)*pickupOptions.tax_bps+5000)/10000);
- const extra=Math.ceil(Math.max(0,made-2)/2),days=made?[5+extra*2,7+extra*3]:null;
+ const extra=Math.ceil(Math.max(0,made-2)/2),days=made===1?[5,5]:made?[5+extra*2,7+extra*3]:null;
  if(subtotal+tax+delivery+deposit>99999999 || subtotal+tax+delivery+deposit<50)return null;
  return {tax,total:subtotal+tax+delivery+deposit,days,made,delivery,deposit};
 }
@@ -516,7 +516,7 @@ function updateCheckoutReview(){
  for(const [id,qty] of cart){const p=products.find(p=>p.id===id);if(!p)continue;const colour=colours.find(c=>c[0]===(chosenColours.get(id)||'001'));root.append(node('p',p.name+' × '+qty+' · '+(colour?colour[1]:'White')))}
  if((pickupOptions.paused||[]).some(id=>cart.has(id)))root.append(node('p','Automatic payment is paused for the Royal Wave. You can still submit a request. To pay online for other eligible items, check out without the Royal Wave.'));
  root.append(node('p',el('total').textContent));const pay=pickupTotal();root.append(node('p',pay?(pay.delivery?'Delivery '+money(pay.delivery):'Free pickup')+' · Tax '+money(pay.tax)+(pay.deposit?' · Refundable damage deposit '+money(pay.deposit):'')+' · Final total '+money(pay.total):'Applicable tax and delivery are confirmed before payment.'));if(pay){
-  root.append(node('p',mode==='rental'?'One-day rental (return on the event date). Date held at checkout and confirmed upon verified payment. Damage deposit refundable subject to return condition.':pay.days?'Made to order: '+pay.made+' item(s), estimated '+pay.days.join('–')+' business days. Fulfilment arranged when ready.':'In stock; fulfilment arranged with you.'));
+  root.append(node('p',mode==='rental'?'One-day rental (return on the event date). Date held at checkout and confirmed upon verified payment. Damage deposit refundable subject to return condition.':pay.days?'Made to order: '+pay.made+' item(s), estimated '+(pay.days[0]===pay.days[1]?String(pay.days[0]):pay.days.join('–'))+' business days. Fulfilment arranged when ready.':'In stock; fulfilment arranged with you.'));
   const terms=pickupOptions.terms;if(terms){root.append(node('p',terms.name+' · '+terms.address+' · '+terms.phone+' · '+terms.email),node('p',terms.refund_policy));}
  }
  if([...cart.keys()].some(id=>hasDesign(eventDesigns.get(id))))root.append(node('p','All decorations are visual inspiration only and are not included in your order.'));

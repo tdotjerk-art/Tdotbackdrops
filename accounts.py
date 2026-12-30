@@ -178,7 +178,7 @@ def send_paid_order_notice(order):
     lines.extend(i['name']+' x '+str(i['qty'])+' | '+i['colour_name'] for i in q['items'])
     if q.get('production_business_days'):
         a,b=q['production_business_days']
-        lines.append(f'Estimated production: {a}–{b} business days.')
+        lines.append(f'Estimated production: {a} business days.' if a==b else f'Estimated production: {a}–{b} business days.')
     if q.get('damage_deposit'):lines.append('Refundable damage deposit CAD $'+format(q['damage_deposit']/100,'.2f'))
     if q.get('event_date'):lines.append('Rental event date: '+q['event_date'])
     if q.get('fulfilment',{}).get('address'):lines.append('Delivery address: '+q['fulfilment']['address']+' '+q['fulfilment']['postal_code'])

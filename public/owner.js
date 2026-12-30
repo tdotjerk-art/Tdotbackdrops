@@ -85,12 +85,12 @@ async function loadAnalytics(g){if(!token)return;try{const d=await api('/api/own
 function renderSaleStock(inventory){
  let box=el('sale-stock');
  if(!box){box=node('section');box.id='sale-stock';el('stock').before(box);}
- box.replaceChildren(node('h2','Automatic purchase checkout'),node('p','Enter separate finished white sale stock (not rental stock). Mark products you can manufacture on demand. Unconfigured products cannot be paid for automatically.'));
+ box.replaceChildren(node('h2','Automatic purchase checkout'),node('p','Shared physical stock is counted in rental inventory and can also be sold if not booked. Only enter additional, separate finished white sale stock here. Mark products you can manufacture on demand. Unconfigured products cannot be paid for automatically.'));
  for(const p of inventory){
-  const form=node('form'), label=node('label',p.name+' · available: '+(p.sale_quantity??0)+' '), field=node('input'), button=node('button','Adjust'), result=node('span');
+  const form=node('form'), label=node('label',p.name+' · separate sale stock: '+(p.sale_quantity??0)+(p.shared_inventory?' · shared ready: '+p.shared_sale_ready:'')+' '), field=node('input'), button=node('button','Adjust'), result=node('span');
   field.type='number';field.min='-999';field.max='999';field.required=true;field.placeholder='+ or − quantity';field.setAttribute('aria-label','Adjustment for '+p.name);
   button.type='submit';result.setAttribute('role','status');label.append(field);form.append(label,button,result);
-  form.onsubmit=async e=>{e.preventDefault();button.disabled=true;try{const d=await api('/api/owner/sale-stock',{id:p.id,delta:Number(field.value)});result.textContent='Saved. Available: '+d.quantity;label.firstChild.textContent=p.name+' · available: '+d.quantity+' ';field.value=''}catch(err){result.textContent=err.message}finally{button.disabled=false}};
+  form.onsubmit=async e=>{e.preventDefault();button.disabled=true;try{const d=await api('/api/owner/sale-stock',{id:p.id,delta:Number(field.value)});result.textContent='Saved. Available: '+d.quantity;label.firstChild.textContent=p.name+' · separate sale stock: '+d.quantity+(p.shared_inventory?' · shared ready: '+p.shared_sale_ready:'')+' ';field.value=''}catch(err){result.textContent=err.message}finally{button.disabled=false}};
   const madeLabel=node('label',' Made to order'),made=node('input');made.type='checkbox';made.checked=p.made_to_order;madeLabel.prepend(made);
   made.onchange=async()=>{made.disabled=true;try{await api('/api/owner/made-to-order',{id:p.id,enabled:made.checked});result.textContent='Production option saved'}catch(err){made.checked=!made.checked;result.textContent=err.message}finally{made.disabled=false}};
   form.append(madeLabel);box.append(form);
