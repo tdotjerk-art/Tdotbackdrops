@@ -125,6 +125,9 @@ def init():
         if execute(c,"INSERT INTO catalogue_migrations (id) VALUES ('market-audit-20261216') ON CONFLICT(id) DO NOTHING RETURNING id").fetchone():
             for pid in ('BP01-S','BP01-M','BP01-L','CS-S','CS-M','CS-L','PB01','CW01','CC01','WS01'):
                 execute(c,'UPDATE product_prices SET sale=?, rental=? WHERE product_id=?',(BY_ID[pid]['sale'],BY_ID[pid]['rental'],pid))
+        # Owner-approved Royal Wave rental rate; preserve sale and subsequent edits.
+        if execute(c,"INSERT INTO catalogue_migrations (id) VALUES ('royal-wave-rental-price-20261230') ON CONFLICT(id) DO NOTHING RETURNING id").fetchone():
+            execute(c,'UPDATE product_prices SET rental=? WHERE product_id=?',(BY_ID['BP04']['rental'],'BP04'))
 def current_products(c):
     prices={pid:(sale,rental) for pid,sale,rental in execute(c,'SELECT product_id,sale,rental FROM product_prices').fetchall()}
     return [{**p,'sale':prices.get(p['id'],(p['sale'],p['rental']))[0],'rental':prices.get(p['id'],(p['sale'],p['rental']))[1]} for p in PRODUCTS if p['id'] in SELLABLE]
