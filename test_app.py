@@ -185,6 +185,30 @@ class MarketAuditMigrationTests(unittest.TestCase):
             with app.db() as c:
                 prices={p['id']:p for p in current_products(c)}
                 self.assertEqual((prices['PB01']['sale'],prices['PB01']['rental']),(55000,11000))
+class RoyalWavePriceTests(unittest.TestCase):
+    def test_catalogue_and_quote(self):
+        items=[{'id':'BP04','qty':1}]
+        self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],249999)
+        self.assertEqual(quote({'mode':'rental','event_date':'2099-01-01','items':items})['subtotal'],49999)
+    def test_existing_override_migrates_once(self):
+        import app,tempfile,os
+        with tempfile.TemporaryDirectory() as folder,patch('app.DB_URL',''),patch('app.SQLITE_PATH',os.path.join(folder,'test.sqlite')):
+            app.init()
+            with app.db() as c:
+                app.execute(c,"DELETE FROM catalogue_migrations WHERE id='royal-wave-rental-price-20261230'")
+                update_prices(c,'BP04',239999,59999)
+                update_prices(c,'BP03',74999,18999)
+            app.init()
+            with app.db() as c:
+                prices={p['id']:p for p in current_products(c)}
+                self.assertEqual((prices['BP04']['sale'],prices['BP04']['rental']),(239999,49999))
+                self.assertEqual(prices['BP03']['rental'],18999)
+                self.assertEqual(quote({'mode':'rental','event_date':'2099-01-01','items':[{'id':'BP04','qty':1}]},list(prices.values()))['subtotal'],49999)
+                update_prices(c,'BP04',239999,54999)
+            app.init()
+            with app.db() as c:
+                prices={p['id']:p for p in current_products(c)}
+                self.assertEqual(prices['BP04']['rental'],54999)
 class CustomerAccountTests(unittest.TestCase):
     def setUp(self):
         import accounts
