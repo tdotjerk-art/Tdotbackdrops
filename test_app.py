@@ -18,6 +18,10 @@ class QuoteTests(unittest.TestCase):
             items=[{'id':pid,'qty':1}]
             self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],sale)
             self.assertEqual(quote({'mode':'rental','event_date':'2099-01-01','items':items})['subtotal'],rent)
+    def test_fluted_pedestal_dimensions(self):
+        from app import BY_ID
+        for pid, dimensions in [('FP-S','16 in diameter × 24 in high'),('FP-M','18 in diameter × 30 in high'),('FP-L','20 in diameter × 36 in high')]:
+            self.assertEqual(BY_ID[pid]['size'],dimensions)
     def test_fluted_package(self):
         items=[{'id':'FP-'+size,'qty':1} for size in ('S','M','L')]
         self.assertEqual(quote({'mode':'sale','items':items})['subtotal'],74999)
