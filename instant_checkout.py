@@ -71,8 +71,8 @@ def enable_owner_shared_inventory(c,run,product_ids,today):
         qty=run(c,'SELECT quantity FROM rental_inventory WHERE product_id=?',(pid,)).fetchone()[0]
         dedicated=run(c,'SELECT quantity FROM sale_inventory WHERE product_id=?',(pid,)).fetchone()
         peak=peak_rentals(c,run,pid,today)
-        if pid in pending or (dedicated and dedicated[0]>0) or peak>1 or qty>1:
-            skipped.append(pid);continue
+        if pid in pending or (dedicated and dedicated[0]>0) or peak>1:
+            skipped.append(pid);print('Shared stock conflict '+pid+': pending_sale='+str(pid in pending)+'; dedicated='+str(dedicated[0] if dedicated else 0)+'; future_peak='+str(peak)+'; existing_count='+str(qty),flush=True);continue
         run(c,'UPDATE rental_inventory SET quantity=1 WHERE product_id=?',(pid,))
         run(c,'INSERT INTO shared_stock(product_id) VALUES (?) ON CONFLICT(product_id) DO NOTHING',(pid,))
         run(c,'INSERT INTO made_to_order VALUES (?,1) ON CONFLICT(product_id) DO UPDATE SET enabled=1',(pid,))
