@@ -17,10 +17,12 @@ def paused_products(c, run):
 
 
 def production_business_days(quantity):
-    """Confirmed made-to-order estimate: 5–7 days for the first two,
+    """Confirmed made-to-order estimate: 5 business days for one, 5–7 for two,
     then 2–3 business days per additional pair or partial pair."""
     if type(quantity) is not int or quantity < 1:
         raise ValueError('Invalid production quantity.')
+    if quantity == 1:
+        return 5, 5
     extra_pairs = (max(0, quantity - 2) + 1) // 2
     return 5 + 2 * extra_pairs, 7 + 3 * extra_pairs
 
@@ -48,12 +50,45 @@ def init(c, run):
     run(c, 'CREATE TABLE IF NOT EXISTS made_to_order (product_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))')
     run(c, 'CREATE TABLE IF NOT EXISTS instant_session_attempts (reference TEXT PRIMARY KEY)')
     run(c, 'CREATE TABLE IF NOT EXISTS instant_notifications (reference TEXT PRIMARY KEY, customer_status TEXT NOT NULL, owner_status TEXT NOT NULL)')
+    run(c, 'CREATE TABLE IF NOT EXISTS shared_stock (product_id TEXT PRIMARY KEY)')
     run(c, 'CREATE TABLE IF NOT EXISTS sale_inventory (product_id TEXT PRIMARY KEY, quantity INTEGER NOT NULL CHECK(quantity>=0))')
     run(c, """CREATE TABLE IF NOT EXISTS instant_pickups (
         reference TEXT PRIMARY KEY REFERENCES commercial_orders(reference),
         request_key TEXT UNIQUE NOT NULL, created_at BIGINT NOT NULL,
         expires_at BIGINT NOT NULL, session_id TEXT UNIQUE,
         items TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('reserved','paid','expired')))""")
+
+
+def enable_owner_shared_inventory(c,run,product_ids,today):
+    """One-time owner-confirmed count: a single unit may be rented OR sold.
+    Don't overwrite contradictory stock or future rental commitments."""
+    pending=set()
+    for (raw,) in run(c,"SELECT items FROM instant_pickups WHERE status='reserved'").fetchall():
+        pending.update(item["id"] for item in json.loads(raw))
+    skipped=[]
+    for pid in sorted(product_ids):
+        run(c,'INSERT INTO rental_inventory VALUES (?,0) ON CONFLICT(product_id) DO NOTHING',(pid,))
+        qty=run(c,'SELECT quantity FROM rental_inventory WHERE product_id=?',(pid,)).fetchone()[0]
+        dedicated=run(c,'SELECT quantity FROM sale_inventory WHERE product_id=?',(pid,)).fetchone()
+        peak=peak_rentals(c,run,pid,today)
+        if pid in pending or (dedicated and dedicated[0]>0) or peak>1 or qty>1:
+            skipped.append(pid);continue
+        run(c,'UPDATE rental_inventory SET quantity=1 WHERE product_id=?',(pid,))
+        run(c,'INSERT INTO shared_stock(product_id) VALUES (?) ON CONFLICT(product_id) DO NOTHING',(pid,))
+        run(c,'INSERT INTO made_to_order VALUES (?,1) ON CONFLICT(product_id) DO UPDATE SET enabled=1',(pid,))
+    return skipped
+
+
+def peak_rentals(c,run,pid,today):
+    return int(run(c,"SELECT COALESCE(MAX(n),0) FROM (SELECT SUM(quantity) AS n FROM rental_allocations WHERE product_id=? AND event_date>=? GROUP BY event_date) AS booked",(pid,today)).fetchone()[0])
+
+
+def sale_options_stock(c,run,today):
+    stock=dict(run(c,'SELECT product_id,quantity FROM sale_inventory WHERE quantity>0').fetchall())
+    for pid,qty in run(c,'SELECT r.product_id,r.quantity FROM rental_inventory r JOIN shared_stock s ON s.product_id=r.product_id').fetchall():
+        free=max(0,int(qty)-peak_rentals(c,run,pid,today))
+        if free:stock[pid]=stock.get(pid,0)+free
+    return stock
 
 
 def final_price(q, rate, allow_custom=False):
@@ -165,7 +200,13 @@ def reserve(c, app, data, now):
         run(c,'INSERT INTO sale_inventory VALUES (?,0) ON CONFLICT(product_id) DO NOTHING',(pid,))
         stock=run(c,'SELECT quantity FROM sale_inventory WHERE product_id=?'+(' FOR UPDATE' if app.DB_URL else ''),(pid,)).fetchone()[0]
         available=min(stock,qty) if item['colour']=='001' else 0
-        needed=qty-available
+        shared=0
+        if item['colour']=='001' and available<qty and run(c,'SELECT product_id FROM shared_stock WHERE product_id=?',(pid,)).fetchone():
+            # Rental bookings and shared sales serialize on this same inventory row.
+            row=run(c,'SELECT quantity FROM rental_inventory WHERE product_id=?'+(' FOR UPDATE' if app.DB_URL else ''),(pid,)).fetchone()
+            if row:
+                shared=min(qty-available,max(0,row[0]-peak_rentals(c,run,pid,app.date.today().isoformat())))
+        needed=qty-available-shared
         if needed:
             allowed=run(c,'SELECT enabled FROM made_to_order WHERE product_id=?',(pid,)).fetchone()
             if not allowed or allowed[0]!=1:
@@ -174,6 +215,9 @@ def reserve(c, app, data, now):
         if available:
             run(c,'UPDATE sale_inventory SET quantity=quantity-? WHERE product_id=?',(available,pid))
             holds.append({'id':pid,'qty':available})
+        if shared:
+            run(c,'UPDATE rental_inventory SET quantity=quantity-? WHERE product_id=?',(shared,pid))
+            holds.append({'id':pid,'qty':shared,'shared':True})
     estimate=list(production_business_days(made)) if made else None
     if data.get('expected_production_days') != estimate:
         raise ValueError('Availability or production time changed; please review the checkout again.')
@@ -197,7 +241,8 @@ def release(c, app, ref):
     if row is None:
         return
     for item in sorted(json.loads(row[0]), key=lambda line:line['id']):
-        if run(c, 'UPDATE sale_inventory SET quantity=quantity+? WHERE product_id=? RETURNING quantity',
+        inventory_table='rental_inventory' if item.get('shared') is True else 'sale_inventory'
+        if run(c, f'UPDATE {inventory_table} SET quantity=quantity+? WHERE product_id=? RETURNING quantity',
                (item['qty'],item['id'])).fetchone() is None:
             raise RuntimeError('Sale stock row missing')
     run(c,'DELETE FROM rental_allocations WHERE reference=?',(ref,))
