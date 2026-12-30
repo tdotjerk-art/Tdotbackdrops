@@ -106,6 +106,12 @@ def init():
         if DB_URL and not LOCAL and execute(c,"INSERT INTO catalogue_migrations VALUES ('owner-shared-inventory-20261230') ON CONFLICT(id) DO NOTHING RETURNING id").fetchone():
             skipped=instant_checkout.enable_owner_shared_inventory(c,execute,SELLABLE,date.today().isoformat())
             print('Owner shared inventory configured: '+str(len(SELLABLE)-len(skipped))+'; conflicts: '+(','.join(skipped) or 'none'),flush=True)
+        # Owner explicitly corrected previous stock counts to one each. Retry
+        # only products that were not converted by the initial migration.
+        if DB_URL and not LOCAL and execute(c,"INSERT INTO catalogue_migrations VALUES ('owner-stock-correction-20261230') ON CONFLICT(id) DO NOTHING RETURNING id").fetchone():
+            missing=[pid for pid in SELLABLE if not execute(c,'SELECT product_id FROM shared_stock WHERE product_id=?',(pid,)).fetchone()]
+            skipped=instant_checkout.enable_owner_shared_inventory(c,execute,missing,date.today().isoformat())
+            print('Owner shared inventory correction: '+str(len(missing)-len(skipped))+'; conflicts: '+(','.join(skipped) or 'none'),flush=True)
         # The initial build ran one isolated stock fixture against this DB before
         # the connection was corrected. It inserted one CS-S without an order.
         # Remove only this known fixture, before automatic checkout can be enabled.
